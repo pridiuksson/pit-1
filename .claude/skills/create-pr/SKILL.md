@@ -1,32 +1,33 @@
 ---
 name: create-pr
-description: "Lift commits onto a named branch and open a PR — without checkout. Runs /verify gate (build + scoped tests + local report-only review) before pushing. Safe when another agent works on the same branch. Designed as the step after /commit."
+description: "Lift commits onto a named branch and open a PR — without checkout. Runs build + type-check gate (with eval if extraction code changed) before pushing. Safe when another agent works on the same branch. Designed as the step after @commit."
 allowed-tools:
   - Bash
   - Read
   - Glob
-  - Agent
 argument-hint: "[branch-name]"
 ---
 
 # Create PR
 
-Takes commits that landed on the current branch (often `main`) and opens a pull request — **without ever running `git checkout`**. Runs the /verify gate (build + scoped tests + local review) before pushing so CI acts as a confirmer, not a fixer.
+Takes commits that landed on the current branch (often `main`) and opens a pull request — **without ever running `git checkout`**. Runs the build gate before pushing so CI acts as a confirmer, not a fixer.
 
 The full local-to-PR flow:
 
 ```
-/commit        → tsc + lint gate → commits land on current branch
-/create-pr     → /verify gate → branch (no checkout) → push → PR
+@commit        → tsc + lint gate → commits land on current branch
+@create-pr     → build gate → branch (no checkout) → push → PR
 ```
 
-CI (`claude-review.yml`) then runs as the safety net: tsc + lint + build → `/test ci` → `/review ci`.
+## Build Gate
 
----
+Before pushing, run a lightweight quality check:
 
-## Why /verify and not /test directly?
+1. **Always**: `npx tsc --noEmit && npm run lint && npm run build`
+2. **If extraction code changed**: also run `npx tsx scripts/eval-extraction.ts`
+3. **If only `Knowledge/*.md` or `.md` files changed**: skip tests, only build gate
 
-`/verify` runs three tiers: build gate (tsc + lint + build), scoped tests (via /test auto mode), and local report-only review (via /review). Running all three before push means CI sees a cleaner diff and the coding agent gets immediate feedback on all quality dimensions.
+This catches type errors, lint violations, and build failures before they hit CI. For extraction pipeline changes, the eval harness catches accuracy regressions.
 
 ---
 
@@ -50,21 +51,36 @@ git rev-parse HEAD
 
 ---
 
-## Step 2: Run Verify Gate
+## Step 2: Run Build Gate
 
-Delegate to the `/verify` skill via a sub-agent:
+Run sequentially with early exit:
 
-```
-Run the /verify skill against the current commit range.
-Changed files: <list from git diff origin/main..HEAD --name-only>
-Return: gate result (pass/fail), build gate result, tests run (suite, count, result),
-        review findings (if any, report-only), risk assessment, any warnings.
+```bash
+npx tsc --noEmit && npm run lint && npm run build
 ```
 
-**On failure**: stop. Report the failing tier (build, tests, review). Do not create the branch or PR.
-**On pass**: continue. Record results for the PR body.
+**On failure**: identify which phase failed and report. Do not create the branch or PR.
 
-**Skip condition**: if all changed files are under `Knowledge/`, `tests/nightly/`, or are `.md` files — verify's Tier 2 and Tier 3 automatically skip for these. Tier 1 (build gate) still runs.
+| Failed phase | What to check |
+|---|---|
+| **TypeScript** (`tsc --noEmit`) | Type mismatch or missing import. Fix production code. |
+| **Lint** (`npm run lint`) | Try `npm run lint -- --fix` for auto-fixable issues. |
+| **Build** (`npm run build`) | Import/export errors, missing modules, or Next.js config issues. |
+
+**Extraction eval** (conditional): if any of these files changed, also run the eval harness:
+- `src/lib/extraction.ts`
+- `src/lib/confidence.ts`
+- `src/lib/schema.ts`
+- `src/lib/validation.ts`
+- `src/app/api/extract/route.ts`
+
+```bash
+npx tsx scripts/eval-extraction.ts
+```
+
+**On eval failure**: report per-field accuracy drop. Do not create the branch or PR until resolved.
+
+**Skip condition**: if all changed files are under `Knowledge/` or are `.md` files — skip tests, only run the build gate.
 
 ---
 
@@ -87,7 +103,7 @@ Derivation rules:
 
 Examples:
 - `test: fix nightly API verification` → `test/fix-nightly-api-verification`
-- `feat: add churn risk column` → `feat/add-churn-risk-column`
+- `feat: add confidence score display` → `feat/add-confidence-score-display`
 - `docs: sync metric catalog` → `docs/sync-metric-catalog`
 
 Check for collision on origin:
@@ -123,42 +139,27 @@ git fetch origin main
 
 Ensures `origin/main` is current. Without this, a recently-merged PR on main will inflate the file count and diff scope (the local tracking branch can be hours stale).
 
-### Check: Does this PR need Visual Verification?
+### Check: Does this PR touch UI?
 
 Run: `git diff origin/main..HEAD --name-only` and check against:
 
 **Tier 1** (direct UI):
-- `src/components/dashboard/**`
-- `src/components/ui/**`
-- `src/app/(dashboard)/page.tsx`
+- `src/app/page.tsx`
+- `src/components/**`
 - `src/app/layout.tsx`
-- `src/app/(dashboard)/layout.tsx`
 - `src/app/globals.css`
-- `src/lib/tab-configs.ts`
-- `src/app/(dashboard)/tabs/**`
 
 **Tier 2** (data/logic feeding UI):
-- `src/lib/settings-context.tsx`
-- `src/lib/ai-models.ts`
-- `src/app/(dashboard)/actions.ts`
-- `src/lib/resolvers/**`
-- `src/lib/proactive-insights.ts`
-- `src/lib/churn-risk-insights.ts`
-- `src/lib/ai/prompt-template.ts`
-- `src/lib/ai/field-registry.ts`
+- `src/lib/extraction.ts`
+- `src/lib/confidence.ts`
+- `src/lib/schema.ts`
+- `src/app/api/extract/route.ts`
 
 If **Tier 1** files match → `NEEDS_VV = true` (no exceptions).
-If only **Tier 2** files match → inspect the actual diff of those files. Tier 2 files contain both UI-feeding logic AND non-visual concerns (prompts, model config, eval). Apply this test:
-
-| Diff touches… | NEEDS_VV |
-|----------------|----------|
-| Exported function/type signatures, return values, or data shapes consumed by components | `true` |
-| Prompt strings, model config, comments, import-only changes, or non-exported constants | `false` |
-
-If unsure → default to `true`.
+If only **Tier 2** files match → inspect the actual diff. If it touches exported function signatures, return values, or data shapes consumed by components → `true`. If only comments, prompt strings, or internal constants → `false`.
 If no match at all → `NEEDS_VV = false`.
 
-Record this decision for Step 5.5 and Step 8.
+If `NEEDS_VV = true`, note it in the PR body's Review context: "⚠️ UI files changed — visual verification recommended before merge."
 
 ### Body template
 
@@ -175,28 +176,27 @@ Record this decision for Step 5.5 and Step 8.
 
 <For each file from `git diff origin/main..HEAD --name-only`, add one line with the key change. Example:>
 
-- `src/app/(dashboard)/tabs/customer-accordion.tsx` — maxLength 2000→5000, org-scoped notes, attribution label
-- `src/app/(dashboard)/actions.ts` — server-side note content limit 2000→5000
-- `tests/smoke/customer-notes.test.ts` — updated regex assertion to match 5000
+- `src/lib/extraction.ts` — add missing ref number fallback extraction
+- `src/lib/schema.ts` — update extraction schema with optional fields
+- `eval/dataset.ts` — add edge case for missing customer name
 
 </details>
 
 ## Quality gate
 
 - **Build**: ✅ tsc + lint + build passed
-- **Tests**: <suite> — ✅ <N> passed
-- **Review**: ✅ <N> findings (<M> auto-fixable) — all addressed locally (or "skipped — CI handles review")
+- **Tests**: ✅ build gate passed (or: eval — ✅ N/N examples matched)
+- **Review**: ⏭ local review (run manually if needed)
 - **Risk assessment**: <list critical files modified, or "No critical files modified.">
 
 ## Test plan
-- [x] Local: verify gate passed (build + tests + review)
-- [ ] CI: tsc + lint + build
-- [ ] CI: /test ci
-- [ ] CI: /review ci (findings posted as PR comment)
+- [x] Local: build gate passed (tsc + lint + build)
+- [ ] CI: build gate
+- [ ] CI: review (if applicable)
 
 ## Review context
 
-> This section is written for the CI review agent (`/review ci`). It maps
+> This section is written for the reviewer. It maps
 > the flat diff back to intent so the reviewer can distinguish intentional
 > changes from mistakes.
 
@@ -205,27 +205,11 @@ Record this decision for Step 5.5 and Step 8.
 or change a constant — with one-line rationale for each>
 
 **Confirmed by testing:**
-<what was verified before this PR — e.g. "148/148 tests passed against live API">
+<what was verified before this PR — e.g. "build gate passed, eval 10/10 examples matched">
 
 **Not touched (do not flag as missing):**
-<areas deliberately left unchanged — e.g. "production query logic unchanged,
-only test expectations updated">
-
-<!-- IF NEEDS_VV = true, include this section. If false, omit it entirely. -->
-
-## Visual Verification
-
-> **Intent:** <what the PR changes visually — derived from commit messages>
-> **Areas:** <which tabs/views are affected — derived from `Knowledge/ui-map.md` Quick Reference lookup if the file exists; otherwise list affected file paths without tab mapping>
-> **Run with:** `@claude vv`
-
-<details><summary>Files that changed UI</summary>
-
-- `src/components/dashboard/tab-view.tsx` — <what changed>
-- `src/components/dashboard/settings-modal.tsx` — <what changed>
-
-</details>
-<!-- END conditional section -->
+<areas deliberately left unchanged — e.g. "extraction core logic unchanged,
+only schema validation updated">
 ```
 
 Write the Review context section honestly — if there are no suspicious-looking changes, say so. The goal is to pre-answer the reviewer's likely questions, not to fill space.
@@ -241,7 +225,7 @@ Before opening the PR, confirm ALL required sections are present in the body. Ch
 - [ ] `## Quality gate` — with Build, Tests, Review, and Risk assessment sub-items
 - [ ] `## Test plan` — local + CI checklist
 - [ ] `## Review context` — Intentional changes, Confirmed by testing, Not touched
-- [ ] `## Visual Verification` — **ONLY** if `NEEDS_VV = true` from the check above
+
 
 If any section is missing, add it before proceeding to Step 6.
 
@@ -267,21 +251,17 @@ gh pr create \
 **Branch**: `<branch-name>` (created at <short-sha>, HEAD stayed on `<current-branch>`)
 **PR**: <url>
 **Commits**: <N>
-**Tests**: <suite> — ✅ passed / ⏭ skipped / via /verify gate
+**Tests**: ✅ build gate passed / ⏭ skipped (docs only) / eval: ✅ N/N passed
 
 | # | Commit |
 |---|--------|
 | 1 | <sha> <message> |
 
 **Local state**: HEAD still on `<current-branch>` — no checkout performed.
-**CI**: tsc + lint + build → /test ci → /review ci will run automatically.
+**CI**: Build checks will run automatically.
 ```
 
-### Step 8 — Visual Verification (if applicable)
 
-If the PR body includes a `## Visual Verification` section (added in Step 5 for UI PRs), **comment `@claude vv` on the PR immediately** — do not wait for Vercel. The `visual-verify.yml` workflow triggers the `visual-verify` skill, which takes annotated screenshots of affected tabs, uploads them via GitHub's release assets API, and posts a verdict comment with embedded images. The workflow itself waits up to 8 minutes for the preview deployment to be ready before proceeding.
-
-If the section is missing (no UI files detected in the diff), skip this step entirely.
 
 ---
 
