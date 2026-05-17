@@ -49,7 +49,7 @@
 |----|-------|--------|
 | MUL-15 | Populate scaffold Knowledge docs (development.md, infra.md, eval.md) | `todo` |
 | MUL-16 | Adapt @commit skill for Pit 1 project | `done` |
-| MUL-17 | Adapt @create-pr skill for Pit 1 project | `todo` |
+| MUL-17 | Adapt @create-pr skill for Pit 1 project | `done` |
 | MUL-18 | Adapt @plan skill for Pit 1 project | `todo` |
 | MUL-19 | Adapt @eval skill for Pit 1 project | `todo` |
 | MUL-20 | Adapt @review skill for Pit 1 project | `todo` |
