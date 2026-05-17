@@ -1,6 +1,7 @@
 # Eval Harness
 
-> **Status**: Scaffold — will be populated during implementation.
+> **Status**: Scaffold — content planned but eval harness not yet built (MUL-10, MUL-12 pending).
+> Sections marked ⏳ will be verified after the eval harness is implemented.
 
 ## Ground Truth Format
 
@@ -36,6 +37,8 @@ Overall accuracy = average across all examples.
 
 ## Running Evals
 
+⏳ **Commands below are planned — verify paths after eval harness is built (MUL-10).**
+
 ```bash
 # Run full eval against golden dataset
 npx tsx scripts/eval-extraction.ts
@@ -65,3 +68,5 @@ Target: 8–10 synthetic invoices covering:
 | Missing data | 3 | Missing ref number or customer name |
 | Invalid data | 2 | Provider IDs not in mock registry |
 | Blurry / low quality | 2 | Degraded scan quality |
+
+⏳ **Dataset will be created in MUL-12.** Actual files will go in `public/synthetic-invoices/` with ground truth in `eval/dataset.ts` or `ground_truth.json`.

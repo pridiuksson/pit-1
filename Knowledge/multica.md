@@ -18,9 +18,9 @@
 
 | ID | Title | Status |
 |----|-------|--------|
-| MUL-5 | Initialize Next.js project with Shadcn/ui | `todo` |
+| MUL-5 | Initialize Next.js project with Shadcn/ui | `done` |
 | MUL-7 | Set up GLM-OCR API integration | `todo` |
-| MUL-9 | Create Zod schemas for extraction | `todo` |
+| MUL-9 | Create Zod schemas for extraction | `done` |
 
 ### Hour 2: Confidence Scoring + Validation
 
@@ -47,7 +47,7 @@
 
 | ID | Title | Status |
 |----|-------|--------|
-| MUL-15 | Populate scaffold Knowledge docs (development.md, infra.md, eval.md) | `todo` |
+| MUL-15 | Populate scaffold Knowledge docs (development.md, infra.md, eval.md) | `done` |
 | MUL-16 | Adapt @commit skill for Pit 1 project | `done` |
 | MUL-17 | Adapt @create-pr skill for Pit 1 project | `done` |
 | MUL-18 | Adapt @plan skill for Pit 1 project | `todo` |
