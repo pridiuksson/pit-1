@@ -42,7 +42,7 @@ Conventional commits with mandatory type:
 | Mode | Prefix | Example |
 |------|--------|---------|
 | Local | (none) | `fix: resolve off-by-one in pass rate threshold` |
-| CI | `🤖` | `🤖 fix: remove unused exports in resolver-pipeline` |
+| CI | `🤖` | `🤖 fix: handle missing reference in extraction` |
 
 ---
 
@@ -139,33 +139,31 @@ After checks pass, compute advisory notes from the changed files. Display after 
 
 | File | Risk |
 |------|------|
-| `src/proxy.ts` | Route protection (never create `src/middleware.ts`) |
-| `src/auth.ts` | `@qa.tech` domain check |
-| `vercel.json` | `maxDuration: 120` for LLM timeout |
-| `next.config.ts` | HTTP security headers |
-| `src/app/api/mcp/route.ts` | MCP endpoint auth + tool dispatch |
-| `src/lib/mcp/auth.ts` | Token validation via KV |
+| `src/lib/extraction.ts` | VLM call, core extraction logic |
+| `src/lib/confidence.ts` | Composite confidence scorer |
+| `src/lib/schema.ts` | Zod schemas (extraction output shape) |
+| `src/lib/validation.ts` | Business rule checks (provider registry, ref format) |
+| `src/app/api/extract/route.ts` | Extraction API endpoint |
+| `vercel.json` | `maxDuration` for VLM timeout |
+| `next.config.ts` | Security or image handling config |
 
 **Suggested test suite** — match top-to-bottom, first match wins:
 
 | If changed files include... | Suggest |
 |---|---|
-| `src/lib/resolvers/` | `npm run test:regression` + `npm run test:smoke` (~13 API calls) |
-| `src/lib/canonical/` | `npx tsx tests/run.ts smoke:canonical` (0 API calls) |
-| `src/lib/mcp/` or `src/app/api/mcp*/` | `npx tsx tests/run.ts smoke:mcp` (0 API calls) |
-| `tab-configs.ts` | `npx tsx tests/run.ts smoke:shared` (0 API calls) |
-| `query-resolver.ts` | `npx tsx tests/run.ts smoke:canonical` (0 API calls) |
-| `src/components/` only | `npx tsx tests/run.ts smoke:shared` (0 API calls) |
-| `proactive-insights.ts`, `poc-resolver.ts`, or `paying-resolver.ts` | `npx tsx tests/run.ts smoke:poc` (3 API calls) |
-| Any other `src/` file | `npx tsx tests/run.ts verify` (3 API calls) |
-| Only `tests/*.test.ts` | Run the changed test file directly |
-| Only docs / `Knowledge/` | No tests needed |
+| `src/lib/extraction.ts` | `npx tsx scripts/eval-extraction.ts` (full eval against golden dataset) |
+| `src/lib/confidence.ts` | `npx tsx scripts/eval-extraction.ts` (confidence affects scoring) |
+| `src/lib/schema.ts` | `npx tsc --noEmit` (Zod schemas are type-checked) |
+| `src/lib/validation.ts` | `npx tsx scripts/eval-extraction.ts` (validation affects eval) |
+| `src/app/api/extract/route.ts` | `npx tsx scripts/eval-extraction.ts` (end-to-end extraction) |
+| Any other `src/` file | `npx tsc --noEmit && npm run lint && npm run build` |
+| Only `Knowledge/*.md` | No tests needed |
 
 **Uncommitted changes** — after planning commits in Step 3, cross-reference the planned files against `git status --short`. If there are changed files not included in any planned commit, warn: "⚠️ Uncommitted changes not in this commit plan: `<file list>`. Save and stage before proceeding, or commit separately."
 
 **Cross-thread isolation** — multiple agents may work in the same repo simultaneously. Only stage files that appear in this conversation's context as having been modified by this session. If `git status` shows modified (`M`) or untracked (`??`) files you did not touch in this conversation, leave them completely unstaged. Never commit another agent's work, even if it looks related. If a file appears in `git status` but you have no memory of modifying it this session, skip it and warn: "⚠️ `<file>` is modified but was not touched in this session — leaving it unstaged."
 
-**High-risk file regression** — if `poc-resolver.ts` or `paying-resolver.ts` is in the changed files, warn: "⚠️ Resolver modified — run `npm run test:regression` before pushing (~15s, 10-12 API calls). Silent async bugs are common in these files."
+**High-risk file regression** — if `src/lib/extraction.ts` or `src/lib/confidence.ts` is in the changed files, warn: "⚠️ Core extraction or scoring modified — run `npx tsx scripts/eval-extraction.ts` before pushing. Silent accuracy regressions are hard to catch visually."
 
 ## Step 3: Plan & Execute
 
@@ -202,6 +200,8 @@ Present the plan:
 
 Activated when `$ARGUMENTS` contains `ci` **or** env `CI=true`. Autonomous — no interactive prompts, no confirmation. Other CI skills (autofix, test) either delegate to this skill or follow its conventions when committing.
 
+> **Note**: CI mode is preserved for completeness but not actively used in Pit 1's 5-hour prototype scope. It may be activated if the project extends beyond the interview.
+
 ## CI Git Context
 
 The workflow runs `git reset --soft origin/main` — all changes are staged. **`git diff --cached` is the canonical diff source.** `git diff HEAD` (without `--cached`) shows nothing.
@@ -210,7 +210,7 @@ The workflow runs `git reset --soft origin/main` — all changes are staged. **`
 
 1. **Read `git diff --cached`** — the only source of truth in CI (no conversation context)
 2. **Infer intent from paths and diff content**:
-   - `Knowledge/Plans/Backlog.md` or `Knowledge/Plans/api-drift.md` changed + source files → finding resolution (type: `fix`)
+   - `Knowledge/*.md` changed + source files → doc sync with code changes (type: `fix` or `docs`)
    - Only `tests/` files changed → test fix (type: `test`)
    - Only `Knowledge/*.md` changed → doc sync (type: `docs`)
    - Mixed source files → analyze hunks to determine if coupled or independent
@@ -222,7 +222,7 @@ Same splitting rules and message rules as local mode, with these additions:
 
 - **🤖 prefix**: All CI commit messages start with `🤖`
 - **Batch when ambiguous**: If splitting intent is unclear from the diff alone, prefer a single well-described batch commit over incorrect splits. The coupling rule applies — when in doubt, commit together.
-- **Finding-based splitting**: If `Knowledge/Plans/Backlog.md` or `Knowledge/Plans/api-drift.md` shows newly RESOLVED entries, use those finding IDs (F## or D##) to inform both the split and the commit messages (e.g., `🤖 fix: remove unused export in resolver (F63)` or `🤖 fix: rename metric identifier TEST_EXECUTIONS_V2 (D5)`)
+- **Finding-based splitting**: Not actively used — Pit 1 is a 5-hour prototype without nightly autofix workflows. CI mode is preserved for future use but not currently invoked.
 
 ## CI Step 3: Execute
 
@@ -285,24 +285,20 @@ feat: add churn risk column to org health tab
    - Knowledge/development.md
 ```
 
-**CI — autofix with per-finding split:**
+**CI — fix with doc sync:**
 ```
-1. 🤖 fix: remove unused export in resolver-pipeline (F63)
-   - src/lib/query-resolver.ts
+1. 🤖 fix: handle missing reference number in extraction
+   - src/lib/extraction.ts
 
-2. 🤖 fix: remove unreachable code after return in resolver (F66)
-   - src/lib/resolvers/paying-resolver.ts
-
-3. 🤖 chore: mark F63 F66 resolved in backlog
-   - Knowledge/Plans/Backlog.md
+2. 🤖 docs: update extraction docs for missing ref handling
+   - Knowledge/development.md
 ```
-F63 and F66 touch different files → split. Registry update is coupled to the fixes → same commit OR separate `chore` if both fixes land first.
+Code change and doc update are independent intents → split. Doc describes the fix but can be reverted separately.
 
 **CI — ambiguous intent, batched:**
 ```
-🤖 refactor: extract shared date formatting, update related docs
- - src/lib/format-date.ts
- - src/components/DateCell.tsx
- - Knowledge/development.md
+🤖 refactor: extract shared confidence signal helpers
+ - src/lib/confidence.ts
+ - src/lib/extraction.ts
 ```
-Can't determine independence from diff alone → batch together.
+Coupled changes in same module area → batch together.
