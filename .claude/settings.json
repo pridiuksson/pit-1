@@ -1,0 +1,15 @@
+{
+  "plansDirectory": ".claude/plans",
+  "permissions": {
+    "allow": [
+      "Read",
+      "Grep",
+      "Glob",
+      "Edit",
+      "Write",
+      "Bash",
+      "WebFetch",
+      "Agent"
+    ]
+  }
+}
