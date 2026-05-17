@@ -54,6 +54,8 @@
 | MUL-19 | Adapt @eval skill for Pit 1 project | `todo` |
 | MUL-20 | Adapt @review skill for Pit 1 project | `todo` |
 | MUL-21 | Adapt @verify skill for Pit 1 project | `todo` |
+| MUL-22 | Smoke test adapted @commit and @create-pr skills | `todo` |
+| MUL-23 | Simplify @verify skill for Pit 1 project | `todo` |
 
 ### Hour 5: Demo Prep
 
