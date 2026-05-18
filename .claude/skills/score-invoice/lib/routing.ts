@@ -7,7 +7,7 @@
  * Pipeline: OCR markdown → LLM extraction (glm-5-turbo) → deterministic rules → routing decision
  */
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { generateText, Output } from "ai";
+import { generateText } from "ai";
 import { z } from "zod";
 import type { GlmOcrResponse } from "./schemas";
 
@@ -203,9 +203,12 @@ const EXTRACTION_PROMPT = `You are given OCR output from a document scanning sys
 Extract the following billing fields from the text:
 - customerName: the name of the customer or bill-to entity
 - referenceNumber: the invoice number or reference number
-- providerId: a healthcare provider ID (NPI or similar) — only present on healthcare referral documents
+- providerId: a healthcare provider ID (NPI or similar) — only present on healthcare referral documents. Look for it in these locations:
+  * Explicitly labeled lines: "NPI:", "Provider NPI:", "National Provider Identifier"
+  * 10-digit numbers near "Provider", "Referring Provider", or the company/practice name
+  * Footer or letterhead text containing NPI patterns
 - dateOfService: the invoice or service date
-- totalAmount: the total amount billed
+- totalAmount: the FINAL total amount billed after all discounts and taxes. If the invoice shows Sub Total, Discount, Tax, and Total rows, use the FINAL Total row — not the subtotal. If only one total is shown, use that.
 
 For each extracted field, provide a confidence level (high, medium, or low) as a separate suffixed field (e.g. customerNameConfidence).
 
@@ -216,7 +219,30 @@ Mark suspicious as true if any of these apply:
 - Text looks garbled or corrupted
 
 Return null for fields you cannot find — do NOT guess. For null fields, set confidence to "low".
-Do not return field label text (e.g. "Invoice No", "Date", "Total") as field values — these are labels, not actual data. Return null instead.`;
+Do not return field label text (e.g. "Invoice No", "Date", "Total") as field values — these are labels, not actual data. Return null instead.
+
+Return your answer as a JSON object matching the schema above. Output ONLY the JSON — no markdown, no commentary.`;
+
+// ---------------------------------------------------------------------------
+// Regex NPI fallback — scans OCR text for NPI patterns the LLM may have missed
+// ---------------------------------------------------------------------------
+
+export function extractNpiFromOcrText(ocrText: string): string | null {
+  const patterns: RegExp[] = [
+    /NPI[:\s]*(\d{10})/i,
+    /Provider\s*(?:NPI|ID)[:\s]*(\d{10})/i,
+    /National\s*Provider\s*Identifier[:\s]*(\d{10})/i,
+  ];
+
+  for (const pattern of patterns) {
+    const match = ocrText.match(pattern);
+    if (match?.[1]) {
+      return match[1];
+    }
+  }
+
+  return null;
+}
 
 // ---------------------------------------------------------------------------
 // Main routing function: OCR JSON → LLM extraction → deterministic routing
@@ -225,20 +251,34 @@ Do not return field label text (e.g. "Invoice No", "Date", "Total") as field val
 export async function routeInvoice(
   ocrJson: GlmOcrResponse,
 ): Promise<RoutingDecision> {
-  // Call LLM with structured output — only pass markdown content
-  const { output } = await generateText({
+  // Call LLM — GLM-5-turbo returns JSON in text content (no structured output support).
+  // We parse and validate client-side with Zod.
+  const { text } = await generateText({
     model: getZhipu()("glm-5-turbo"),
-    output: Output.object({
-      name: "InvoiceExtraction",
-      description:
-        "Extracted billing fields with per-field confidence and suspicion assessment",
-      schema: ExtractionAndRoutingSchema,
-    }),
     prompt: `${EXTRACTION_PROMPT}\n\n## OCR Output\n\n${ocrJson.md_results}`,
   });
 
-  if (!output) {
-    throw new Error("LLM failed to generate structured extraction output");
+  if (!text) {
+    throw new Error("LLM returned empty response");
+  }
+
+  // Extract JSON from the response (may be wrapped in markdown code blocks)
+  const jsonMatch =
+    text.match(/```(?:json)?\s*([\s\S]*?)```/) ?? text.match(/(\{[\s\S]*\})/);
+  if (!jsonMatch) {
+    throw new Error(`LLM response is not JSON: ${text.substring(0, 200)}`);
+  }
+
+  const parsed: unknown = JSON.parse(jsonMatch[1]);
+  const output = ExtractionAndRoutingSchema.parse(parsed);
+
+  // Regex NPI fallback — if LLM missed the provider ID, try regex patterns on raw OCR text
+  if (output.providerId === null) {
+    const regexNpi = extractNpiFromOcrText(ocrJson.md_results);
+    if (regexNpi !== null) {
+      output.providerId = regexNpi;
+      output.providerIdConfidence = "medium";
+    }
   }
 
   // Apply deterministic routing rules

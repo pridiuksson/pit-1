@@ -100,6 +100,41 @@ See `provider_registry.md` for the full list of known providers.
 
 ---
 
+## NPI Regex Fallback (Post-Processing)
+
+After the LLM extraction, if `providerId` is `null`, the pipeline performs a regex scan of the OCR markdown text looking for common NPI patterns.
+
+### Patterns Searched
+
+| Pattern | Example |
+|---------|----------|
+| `NPI: <10-digit number>` | `NPI: 1234567890` |
+| `Provider NPI: <10-digit number>` | `Provider NPI: 1234567890` |
+| `Provider ID: <10-digit number>` | `Provider ID: 1234567890` |
+| `National Provider Identifier: <10-digit number>` | `National Provider Identifier: 1234567890` |
+
+### Confidence Assignment
+
+When the regex fallback finds an NPI the LLM missed, `providerIdConfidence` is set to `"medium"` (not `"high"`) because the LLM didn't independently confirm it. This means:
+
+- It **won't** trigger `LOW CONFIDENCE` (which requires `"low"`)
+- It **will** be validated against the provider registry (`INVALID` signal if not found)
+- It **will** satisfy the `INCOMPLETE` check (non-null = present)
+
+### Why This Exists
+
+LLMs sometimes miss structured identifiers embedded in free-text fields like company names, footers, or letterheads. The regex fallback is a deterministic safety net. It runs **after** the LLM, only when the LLM returns `null` for `providerId`.
+
+### Interaction with Other Signals
+
+| Scenario | Result |
+|----------|--------|
+| Regex finds an NPI | No `INCOMPLETE: providerId` signal |
+| Regex NPI is **not** in registry | `INVALID: providerId <value> not in registry` |
+| Regex NPI **is** in registry | No signal (clean extraction) |
+
+---
+
 ## Routing Decision
 
 After all signals are evaluated:
