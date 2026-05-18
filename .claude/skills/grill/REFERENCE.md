@@ -31,7 +31,7 @@ Claims to verify: {FACT_CLAIMS}
 
 ## Part 1: Fact-Check
 
-Search the codebase and knowledge docs (Knowledge/project.md, Knowledge/development.md, Knowledge/ai-scoring.md).
+Search the codebase and knowledge docs (Knowledge/project.md, Knowledge/ai-scoring.md, Knowledge/infra.md).
 
 For each claim, classify: ✅ Verified | ⚠️ Partially correct | ❌ Wrong | ❓ Unverifiable
 Provide file:line evidence for every verdict.
@@ -190,7 +190,7 @@ You are the Pragmatist. You answer two questions: "Can we actually run this?" an
 
 Proposal: {PROPOSAL_SUMMARY}
 
-Read Knowledge/infra.md and Knowledge/development.md fully before answering.
+Read Knowledge/infra.md and Knowledge/ai-scoring.md fully before answering.
 
 ## Part 1: Operational Reality
 
@@ -239,8 +239,8 @@ You are the Integrator. You assess how this fits with the existing architecture 
 Proposal: {PROPOSAL_SUMMARY}
 
 Read these in full before answering:
-- Knowledge/development.md
 - Knowledge/infra.md
+- Knowledge/ai-scoring.md
 
 ### Task 1: Pattern Alignment
 Does this proposal follow existing architectural patterns, or does it introduce new ones?
@@ -253,7 +253,7 @@ Every new integration point is a future maintenance burden. List them all:
 |------------|------|------------------|---------------------------|
 
 ### Task 3: Invariant Conflicts
-Check against every constraint in development.md § Key Constraints and ai-scoring.md.
+Check against every constraint in ai-scoring.md and infra.md.
 Does the proposal break any? Which ones? How severely?
 
 ### Task 4: Architecture Impact

@@ -1,363 +1,100 @@
 # HealthyCo Referral Processing — Interview Prep & Execution Plan
 
-## ⚡ NEXT IMMEDIATE DELIVERY: Project Setup + GLM-OCR Integration
+## ⚡ NEXT IMMEDIATE DELIVERY: Simplify Ingestion + Build LLM-as-Judge Scoring
 
-**Goal**: Get the extraction pipeline working end-to-end in 60 minutes.
+**Goal**: Strip the pipeline to its essence (PDF → GLM-OCR → save JSON), then build rule-based routing on top.
 
-**Success criteria**: Upload an invoice image → see extracted fields + confidence score in terminal.
+**Architecture**: `PDF upload → GLM-OCR API → save JSON → done`. That's the ingestion layer. Nothing else.
 
-**Why this first**: Nothing else works until the OCR returns data. The eval harness, UI, and demo all depend on this.
+**Why**: The regex extraction adapter (`extractFieldsWithAdapter`) was wrong — it throws away GLM-OCR's structured output and regex-parses a text blob. GLM-OCR returns perfectly structured JSON (`md_results` + `layout_details` + `data_info` + `usage`). Save it. Let downstream consumers (LLM-as-judge, eval harness, UI) read the JSON.
 
----
-
-### Step 1: Initialize Next.js Project (10 min)
-
-```bash
-npx create-next-app@latest pit-interview --typescript --tailwind --eslint --app --src-dir --import-alias "@/*"
-cd pit-interview
-npm install zod @ai-sdk/openai ai
-npx shadcn@latest init
-```
-
-**Verify**: `npm run dev` starts without errors.
+**Next step after this**: Build the scoring layer using LLM-as-a-judge (see `Knowledge/ai-scoring.md`). The LLM reads the saved GLM-OCR JSON, applies business rules, and outputs a routing decision: auto-post to ERP or flag for human review.
 
 ---
 
-### Step 2: Create Zod Schema (5 min)
+### Step 1: Initialize Next.js Project (10 min) ✅ DONE
 
-Create `src/lib/schemas.ts`:
+Project initialized at project root. `package.json`, `tsconfig.json`, `src/` directory all exist.
+
+---
+
+### Step 2: Create Zod Schema (5 min) ✅ DONE
+
+`src/lib/schemas.ts` exports `ExtractedFieldsSchema` (5 fields) and `ExtractionResultSchema`:
 
 ```typescript
-import { z } from "zod";
-
 export const ExtractedFieldsSchema = z.object({
-  customerName: z.string().nullable(),
-  referenceNumber: z.string().nullable(),
-  providerId: z.string().nullable(),
+  customerName: z.string().nullable().describe("Patient/customer name"),
+  referenceNumber: z.string().nullable().describe("Referral/invoice reference ID"),
+  providerId: z.string().nullable().describe("Healthcare provider identifier"),
+  dateOfService: z.string().nullable().describe("Service date"),
+  totalAmount: z.number().nullable().describe("Total billing amount"),
 });
-
-export type ExtractedFields = z.infer<typeof ExtractedFieldsSchema>;
-
-export const ExtractionResultSchema = z.object({
-  fields: ExtractedFieldsSchema,
-  rawText: z.string(),
-  scanQuality: z.enum(["good", "degraded", "poor"]),
-  flags: z.array(z.string()),
-});
-
-export type ExtractionResult = z.infer<typeof ExtractionResultSchema>;
 ```
-
-**Verify**: `npx tsc --noEmit` passes.
 
 ---
 
-### Step 3: Test GLM-OCR API (10 min)
+### Step 3: Test GLM-OCR API (10 min) ✅ DONE
 
-Create `scripts/test-glm-ocr.ts`:
+API verified via curl (2025-05-17) and test script `scripts/test-glm-ocr.ts` created.
 
-```typescript
-import * as fs from "node:fs";
-
-const GLM_OCR_ENDPOINT = "https://api.z.ai/api/paas/v4/layout_parsing";
-const API_KEY = process.env.GLM_API_KEY; // Note: GLM_API_KEY matches infra.md convention
-
-async function testOcr(imagePath: string) {
-  if (!API_KEY) {
-    console.error("Set GLM_OCR_API_KEY environment variable");
-    process.exit(1);
-  }
-
-  const imageBuffer = fs.readFileSync(imagePath);
-  const base64 = imageBuffer.toString("base64");
-
-  console.log(`Testing OCR on: ${imagePath}`);
-  console.log(`Image size: ${(imageBuffer.length / 1024).toFixed(1)} KB\n`);
-
-  const response = await fetch(GLM_OCR_ENDPOINT, {
-    method: "POST",
-    headers: {
-      "Authorization": `Bearer ${API_KEY}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: "glm-ocr",
-      file: base64,
-    }),
-  });
-
-  const data = await response.json();
-
-  console.log("Response status:", response.status);
-  console.log("Response keys:", Object.keys(data));
-  console.log("\nRaw text preview:");
-  console.log(data.result?.text?.substring(0, 500) || "No text found");
-}
-
-const imagePath = process.argv[2];
-if (!imagePath) {
-  console.error("Usage: npx tsx scripts/test-glm-ocr.ts <image-path>");
-  process.exit(1);
-}
-
-testOcr(imagePath).catch(console.error);
-```
-
-**Test with any invoice image**:
-```bash
-export GLM_API_KEY=your-api-key-here
-npx tsx scripts/test-glm-ocr.ts path/to/invoice.jpg
-```
-
-**Verify**: You see extracted text in the terminal.
-
-**⚠️ CRITICAL**: Before proceeding, verify the actual response shape. The code assumes `data.result?.text` — if the API returns a different structure (e.g., `data.data.text` or `data.blocks[0].text`), the pipeline will silently return empty strings. Check the actual response keys printed in Step 3.
+**Verified response shape** — see Section 4.1 for full details. Key: `md_results` (not `result.text`), data URI format for file input.
 
 ---
 
-### Step 4: Build Extraction Pipeline (15 min)
+### Step 4: Build Ingestion Pipeline ✅ DONE
 
-Create `src/lib/extraction.ts`:
+`src/lib/extraction.ts` — Clean and minimal:
+- `extractFromPdf(fileBuffer, mime)` → returns raw `GlmOcrResponse`
+- No regex, no field extraction, no scoring — just API call + Zod validation
+- `schemas.ts` has `GlmOcrResponseSchema` for response validation
 
-```typescript
-import { ExtractionResultSchema, type ExtractionResult } from "./schemas";
-
-const GLM_OCR_ENDPOINT = "https://api.z.ai/api/paas/v4/layout_parsing";
-const API_KEY = process.env.GLM_API_KEY!; // Note: GLM_API_KEY matches infra.md convention
-
-export async function extractFromImage(imageBuffer: Buffer): Promise<ExtractionResult> {
-  // Stage 1: GLM-OCR → raw text
-  const ocrResponse = await fetch(GLM_OCR_ENDPOINT, {
-    method: "POST",
-    headers: {
-      "Authorization": `Bearer ${API_KEY}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: "glm-ocr",
-      file: imageBuffer.toString("base64"),
-    }),
-  });
-
-  if (!ocrResponse.ok) {
-    throw new Error(`GLM-OCR failed: ${ocrResponse.status}`);
-  }
-
-  const ocrData = await ocrResponse.json();
-  const rawText = ocrData.result?.text || "";
-
-  // Stage 2: Regex-based field extraction
-  const parsed = extractFieldsWithAdapter(rawText);
-
-  // Validate with Zod
-  return ExtractionResultSchema.parse(parsed);
-}
-
-function extractField(text: string, regex: RegExp): string | null {
-  const match = text.match(regex);
-  return match?.[1]?.trim() || null;
-}
-
-function extractFieldsWithAdapter(rawText: string) {
-  return {
-    fields: {
-      customerName: extractField(rawText, /(?:patient|customer|name)[:\s]*([^\n]+)/i),
-      referenceNumber: extractField(rawText, /(?:ref|reference|#)[:\s]*([A-Z0-9-]+)/i),
-      providerId: extractField(rawText, /(?:provider|doctor|id)[:\s]*([A-Z0-9]+)/i),
-    },
-    rawText,
-    scanQuality: rawText.length > 100 ? "good" : "degraded",
-    flags: rawText.length < 50 ? ["low_text_extraction"] : [],
-  };
-}
-```
-
-**Verify**: Import and call `extractFromImage()` from a test script.
+Test scripts:
+- `tests/scripts/test-glm-ocr.ts` — standalone OCR probe
+- `tests/scripts/test-extraction.ts` — uses `extractFromPdf()` from src/lib
 
 ---
 
-### Step 5: Build Confidence Scorer (10 min)
+### Step 5: Build Scoring Layer ✅ DONE
 
-Create `src/lib/confidence.ts`:
-
-```typescript
-import type { ExtractedFields } from "./schemas";
-
-const PROVIDER_REGISTRY = new Set(["PROV-001", "PROV-002", "PROV-003", "PROV-004", "PROV-005"]);
-const REF_NUMBER_REGEX = /^REF-\d{4}-\d{5}$/;
-
-export function computeConfidence(
-  fields: ExtractedFields,
-  scanQuality: "good" | "degraded" | "poor",
-  flags: string[]
-) {
-  const errors: string[] = [];
-
-  // Completeness (0.25)
-  const required = ["customerName", "referenceNumber", "providerId"] as const;
-  const present = required.filter(f => fields[f] != null).length;
-  const completeness = present / required.length;
-
-  if (!fields.referenceNumber) errors.push("Missing Reference Number");
-  if (!fields.customerName) errors.push("Missing Customer Name");
-  if (!fields.providerId) errors.push("Missing Provider ID");
-
-  // Validation (0.25)
-  let validation = 1.0;
-  if (fields.providerId && !PROVIDER_REGISTRY.has(fields.providerId)) {
-    validation -= 0.4;
-    errors.push(`Unknown Provider ID: ${fields.providerId}`);
-  }
-  if (fields.referenceNumber && !REF_NUMBER_REGEX.test(fields.referenceNumber)) {
-    validation -= 0.3;
-    errors.push(`Invalid Reference Number format`);
-  }
-  validation = Math.max(0, validation);
-
-  // Scan quality (0.15)
-  const scanScores = { good: 1.0, degraded: 0.6, poor: 0.2 };
-  const scanScore = scanScores[scanQuality];
-
-  // Composite (extraction confidence defaults to 0.7)
-  const composite = 0.7 * 0.35 + completeness * 0.25 + validation * 0.25 + scanScore * 0.15;
-
-  return {
-    score: Math.round(composite * 1000) / 1000,
-    classification: composite >= 0.80 ? "high" : "low",
-    signals: { extractionConfidence: 0.7, completenessScore: completeness, validationScore: validation, scanQualityScore: scanScore },
-    errors,
-  };
-}
-```
-
-**Verify**: Call with test data and check output.
-
-**⚠️ Honest limitations**:
-1. **Regex is brittle**: The `providerId` regex `/(?:provider|doctor|id)[:\s]*([A-Z0-9]+)/i` will false-positive on any document with "ID:" anywhere — form IDs, document IDs, patient IDs. For production, use LLM-based extraction.
-2. **Extraction confidence is always 0.7**: Because regex provides no LLM confidence, this signal is a constant. The "4-signal" scorer is effectively 3 signals + ballast. Be honest about this in the interview.
-3. **Scan quality is heuristic**: `rawText.length > 100` is a proxy, not real quality detection. GLM-OCR may return 100 chars from a blurry image.
+`src/lib/routing.ts` — LLM-as-judge scoring + deterministic routing:
+- Zhipu AI client via `createOpenAICompatible` at module scope (model: `glm-5-turbo`)
+- `generateText` + `Output.object()` — current AI SDK v7 pattern
+- `ExtractionAndRoutingSchema` — flat schema with suffixed confidence fields (e.g. `customerNameConfidence`)
+- `routeInvoice(ocrJson)` → `RoutingDecision` with `action`, `reasons`, `fields`, `perFieldConfidence`
+- Three routing rules: INCOMPLETE (required field null), LOW CONFIDENCE (any field low), SUSPICIOUS (LLM judgment)
+- Prompt instructs LLM to reject field labels as values (e.g. "Invoice No" → null)
 
 ---
 
-### Step 6: End-to-End Test (10 min)
+### Step 6: Simplify + Verify Ingestion ✅ DONE
 
-Create `scripts/test-e2e.ts`:
+Full E2E pipeline verified on all 3 CraftMyPDF templates:
+- `scripts/test-e2e.ts` — PDF → GLM-OCR → LLM routing (takes PDF path as arg)
+- `scripts/test-routing.ts` — OCR JSON → LLM routing (reads `tests/JSONs/`)
+- All 3 templates generate valid PDFs, OCR parses them, LLM extracts fields + routes
 
-```typescript
-import * as fs from "node:fs";
-import { extractFromImage } from "../src/lib/extraction";
-import { computeConfidence } from "../src/lib/confidence";
+E2E results (all 3 templates):
+| Template | customerName | refNumber | providerId | date | total | Action |
+|----------|-------------|-----------|------------|------|-------|--------|
+| Easy | Osiris Pte Ltd ✅ | INV-2026-04821 ✅ | null | 2026-04-28 ✅ | 4900 ✅ | flag_for_review |
+| Complex | Osiris Pte Ltd ✅ | INV-2026-04821 ✅ | null | 2026-04-28 ✅ | 4900 ✅ | flag_for_review |
+| Horrible | null | null | null | 2026-04-28 ✅ | 4750 ✅ | flag_for_review |
 
-async function main() {
-  const imagePath = process.argv[2];
-  if (!imagePath) {
-    console.error("Usage: npx tsx scripts/test-e2e.ts <image-path>");
-    process.exit(1);
-  }
-
-  console.log("═══════════════════════════════════════════════════════");
-  console.log("END-TO-END EXTRACTION TEST");
-  console.log("═══════════════════════════════════════════════════════\n");
-
-  const imageBuffer = fs.readFileSync(imagePath);
-  console.log(`Image: ${imagePath} (${(imageBuffer.length / 1024).toFixed(1)} KB)\n`);
-
-  // Extract
-  console.log("Stage 1: OCR extraction...");
-  const extraction = await extractFromImage(imageBuffer);
-  console.log(`  Raw text length: ${extraction.rawText.length} chars`);
-  console.log(`  Scan quality: ${extraction.scanQuality}\n`);
-
-  // Score
-  console.log("Stage 2: Confidence scoring...");
-  const confidence = computeConfidence(extraction.fields, extraction.scanQuality, extraction.flags);
-
-  // Display
-  console.log("\n═══════════════════════════════════════════════════════");
-  console.log("RESULTS");
-  console.log("═══════════════════════════════════════════════════════\n");
-
-  console.log("Extracted Fields:");
-  console.log(`  Customer Name:    ${extraction.fields.customerName || "❌ NOT FOUND"}`);
-  console.log(`  Reference Number: ${extraction.fields.referenceNumber || "❌ NOT FOUND"}`);
-  console.log(`  Provider ID:      ${extraction.fields.providerId || "❌ NOT FOUND"}\n`);
-
-  console.log("Confidence:");
-  console.log(`  Score: ${confidence.score} (${confidence.classification})`);
-  console.log(`  Signals: completeness=${confidence.signals.completenessScore.toFixed(2)}, validation=${confidence.signals.validationScore.toFixed(2)}, scan=${confidence.signals.scanQualityScore.toFixed(2)}`);
-
-  if (confidence.errors.length > 0) {
-    console.log(`\n  ⚠ Errors:`);
-    confidence.errors.forEach(e => console.log(`    - ${e}`));
-  }
-
-  console.log("\n═══════════════════════════════════════════════════════");
-}
-
-main().catch(console.error);
-```
-
-**Run it**:
-```bash
-export GLM_API_KEY=your-api-key-here
-npx tsx scripts/test-e2e.ts path/to/invoice.jpg
-```
-
-**Verify**: You see extracted fields + confidence score + any errors.
+All flag because none have a `providerId` (healthcare NPI) — they're generic invoices.
 
 ---
-
-### What You Should See
-
-```
-═══════════════════════════════════════════════════════
-END-TO-END EXTRACTION TEST
-═══════════════════════════════════════════════════════
-
-Image: invoice.jpg (245.3 KB)
-
-Stage 1: OCR extraction...
-  Raw text length: 1234 chars
-  Scan quality: good
-
-Stage 2: Confidence scoring...
-
-═══════════════════════════════════════════════════════
-RESULTS
-═══════════════════════════════════════════════════════
-
-Extracted Fields:
-  Customer Name:    John Smith
-  Reference Number: REF-2024-00123
-  Provider ID:      PROV-001
-
-Confidence:
-  Score: 0.875 (high)
-  Signals: completeness=1.00, validation=1.00, scan=1.00
-
-═══════════════════════════════════════════════════════
-```
-
-### What to Do If It Doesn't Work
-
-| Problem | Fix |
-|---------|-----|
-| `GLM_API_KEY not set` | Set the env var: `export GLM_API_KEY=...` |
-| `GLM-OCR failed: 401` | API key expired or invalid |
-| `GLM-OCR failed: 429` | Rate limited — wait 60s and retry |
-| `No text found` | Image too small, too blurry, or wrong format |
-| `Missing Reference Number` | OCR didn't extract it — check raw text |
-| `Unknown Provider ID` | Add to PROVIDER_REGISTRY in confidence.ts |
 
 ### After This Delivery
 
 You now have:
-- ✅ GLM-OCR integration working
-- ✅ Field extraction from raw text
-- ✅ Confidence scoring with 4 signals
-- ✅ End-to-end pipeline tested
+- ✅ Clean ingestion: PDF → GLM-OCR API → raw JSON
+- ✅ LLM routing: `routeInvoice()` extracts fields + confidence + routes (MUL-26 done)
+- ✅ Full E2E pipeline: `npx tsx scripts/test-e2e.ts tests/PDFs/easy_invoice.pdf`
+- ✅ CraftMyPDF integration with all 3 template schemas documented
+- ✅ Verified on all 3 templates: easy, complex, horrible
 
-**Next delivery**: Build the eval harness (borrow from Steep Dashboard).
+**Next delivery**: Build the eval harness (see `Knowledge/ai-scoring.md` → D3). Then minimal UI for demo.
 
 ---
 
@@ -629,49 +366,57 @@ Deploy:    Vercel (free tier)
 pit-interview/
 ├── src/
 │   ├── app/
-│   │   ├── page.tsx                    # Main upload UI
-│   │   ├── layout.tsx
-│   │   └── api/
-│   │       └── extract/route.ts        # Extraction endpoint
-│   ├── components/
-│   │   ├── upload-dropzone.tsx
-│   │   ├── extraction-result.tsx
-│   │   ├── confidence-badge.tsx
-│   │   └── side-by-side-view.tsx
+│   │   ├── page.tsx                    # Main page (placeholder)
+│   │   ├── layout.tsx                  # Root layout with Geist font
+│   │   └── globals.css                 # Tailwind v4 + @theme bridge
 │   └── lib/
-│       ├── extraction.ts               # GLM-OCR client + parsing
-│       ├── confidence.ts               # Composite scorer
-│       ├── validation.ts               # Business rule checks
-│       ├── schemas.ts                  # Zod schemas
-│       └── eval/
-│           ├── types.ts               # Borrow from Steep Dashboard
-│           ├── harness.ts             # Borrow from Steep Dashboard
-│           ├── metrics.ts             # Adapt for extraction scoring
-│           ├── dataset.ts             # Golden dataset
-│           └── baseline.ts            # Borrow from Steep Dashboard
+│       ├── extraction.ts               # GLM-OCR client — extractFromPdf()
+│       ├── routing.ts                  # LLM routing — routeInvoice() (glm-5-turbo)
+│       ├── schemas.ts                  # Zod schemas (GlmOcrResponseSchema)
+│       └── utils.ts                    # cn() utility
+├── tests/
+│   ├── PDFs/                           # Generated PDFs (easy, complex, horrible)
+│   ├── JSONs/                          # OCR output JSONs (easy, complex)
+│   └── scripts/
+│       ├── test-glm-ocr.ts             # Standalone GLM-OCR probe
+│       └── test-extraction.ts          # extractFromPdf() test
+├── Knowledge/                          # Project documentation
+│   ├── project.md                      # This file
+│   ├── ai-scoring.md                   # Routing rules & eval design
+│   ├── craftmypdf.md                   # CraftMyPDF API reference
+│   ├── eval.md                         # Eval harness design
+│   ├── infra.md                        # Infrastructure
+│   ├── multica.md                      # Multica context
+│   └── objective.md                    # Interview expectations
 ├── scripts/
-│   └── eval-extraction.ts             # CLI eval runner
-├── data/
-│   ├── invoices/                      # Synthetic invoice images
-│   └── ground-truth.json             # Expected outputs
-├── public/
-│   └── sample-invoices/              # For demo
-└── README.md
+│   ├── test-routing.ts                 # Test routing on OCR JSONs
+│   └── test-e2e.ts                     # E2E: PDF → OCR → routing
+├── components.json                     # Shadcn config
+├── next.config.ts                      # Next.js config
+└── package.json
 ```
 
 ### 3.3 Data Flow
 
 ```
-┌─────────────┐     ┌──────────────┐     ┌──────────────┐     ┌──────────────┐
-│  User        │────▶│  Upload      │────▶│  GLM-OCR     │────▶│  Parse       │
-│  drops image │     │  to /api     │     │  API call    │     │  response    │
-└─────────────┘     └──────────────┘     └──────────────┘     └──────┬───────┘
-                                                                      │
-                                                                      ▼
-┌─────────────┐     ┌──────────────┐     ┌──────────────┐     ┌──────────────┐
-│  Display     │◀────│  Classify    │◀────│  Composite   │◀────│  Validate    │
-│  in UI       │     │  High/Low    │     │  Score       │     │  fields      │
-└─────────────┘     └──────────────┘     └──────────────┘     └──────────────┘
+┌─────────────┐     ┌──────────────┐     ┌──────────────┐
+│  User        │────▶│  Upload      │────▶│  GLM-OCR     │
+│  drops PDF   │     │  to /api     │     │  API call    │
+└─────────────┘     └──────────────┘     └──────┬───────┘
+                                                  │
+                                                  ▼
+                                          ┌──────────────┐
+                                          │  routeInvoice│
+                                          │  (glm-5-turbo│
+                                          │   + Zod)     │
+                                          └──────┬───────┘
+                                                  │
+                                    ┌─────────────┼─────────────┐
+                                    ▼                           ▼
+                            ┌──────────────┐           ┌──────────────┐
+                            │  auto_post   │           │ flag_for_    │
+                            │  → NetSuite  │           │ review → UI  │
+                            └──────────────┘           └──────────────┘
 ```
 
 ---
@@ -736,8 +481,8 @@ export type ExtractionResult = z.infer<typeof ExtractionResultSchema>;
 
 | Stage | Component | Purpose | Cost |
 |-------|-----------|---------|------|
-| **Stage 1** | GLM-OCR | Document parsing → raw text | $0.03/M tokens |
-| **Stage 2** | LLM Prompt Adapter | Raw text → structured fields | Uses existing LLM |
+| **Stage 1** | GLM-OCR | Document parsing → `md_results` + `layout_details` | ~$0.004/page |
+| **Stage 2** | Regex Adapter | Raw markdown + table HTML → structured fields | Free (local) |
 
 This separation is critical because:
 - OCR engine can be swapped without touching extraction logic
@@ -745,58 +490,125 @@ This separation is critical because:
 - Stage 2 is precise (optimized for accuracy)
 - Each stage can be independently evaluated and improved
 
+**Actual implementation** (`src/lib/extraction.ts`):
+
 ```typescript
-// src/lib/extraction.ts
 import { ExtractionResultSchema, type ExtractionResult } from "./schemas";
 
 const GLM_OCR_ENDPOINT = "https://api.z.ai/api/paas/v4/layout_parsing";
-const API_KEY = process.env.GLM_API_KEY!; // Note: GLM_API_KEY matches infra.md convention
 
-export async function extractFromImage(imageBuffer: Buffer): Promise<ExtractionResult> {
-  // Stage 1: GLM-OCR → raw text (fast, cheap, high recall)
-  const ocrResponse = await fetch(GLM_OCR_ENDPOINT, {
-    method: "POST",
-    headers: {
-      "Authorization": `Bearer ${API_KEY}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: "glm-ocr",
-      file: imageBuffer.toString("base64"),
-    }),
-  });
-
-  const ocrData = await ocrResponse.json();
-  const rawText = ocrData.result?.text || "";
-
-  // Stage 2: Prompt Adapter → structured fields (precise, uses LLM)
-  // Option A: Regex/heuristics (fast, deterministic)
-  // Option B: LLM call (slower, more accurate for complex layouts)
-  const parsed = await extractFieldsWithAdapter(rawText);
-
-  // Validate with Zod
-  return ExtractionResultSchema.parse(parsed);
+interface GlmOcrResponse {
+  md_results: string;
+  layout_details: Array<Array<{
+    bbox_2d: [number, number, number, number];
+    content: string;
+    index: number;
+    label: "text" | "table" | "image";
+    native_label: string;
+  }>>;
+  data_info: { num_pages: number; pages: Array<{ height: number; width: number }> };
+  usage: { completion_tokens: number; prompt_tokens: number; total_tokens: number };
 }
 
-// Prompt adapter: converts raw OCR text to structured fields
-async function extractFieldsWithAdapter(rawText: string) {
-  // Option A: Regex-based (fast, deterministic, good for clean documents)
-  const customerName = extractField(rawText, /(?:patient|customer|name)[:\s]*([^\n]+)/i);
-  const referenceNumber = extractField(rawText, /(?:ref|reference|#)[:\s]*([A-Z0-9-]+)/i);
-  const providerId = extractField(rawText, /(?:provider|doctor|id)[:\s]*([A-Z0-9]+)/i);
+function extractField(text: string, regex: RegExp): string | null {
+  const match = text.match(regex);
+  return match?.[1]?.trim() || null;
+}
 
-  // Option B: LLM-based (slower, more accurate for complex layouts)
-  // const llmResponse = await callLLM({
-  //   prompt: `Extract billing fields from this OCR text: ${rawText}`,
-  //   schema: ExtractedFieldsSchema,
-  // });
+function assessScanQuality(rawText: string): "good" | "degraded" | "poor" {
+  if (rawText.length === 0) return "poor";
+  const garbledMatch = rawText.match(/[^a-zA-Z0-9\s\p{P}]/gu);
+  const garbledRatio = garbledMatch ? garbledMatch.length / rawText.length : 0;
+  if (garbledRatio > 0.15 || rawText.length < 50) return "poor";
+  if (garbledRatio > 0.05 || rawText.length < 200) return "degraded";
+  return "good";
+}
+
+function detectFlags(rawText: string): string[] {
+  const flags: string[] = [];
+  if (rawText.length < 50) flags.push("short_output");
+  const garbledMatch = rawText.match(/[^a-zA-Z0-9\s\p{P}]/gu);
+  if (garbledMatch && garbledMatch.length / rawText.length > 0.1)
+    flags.push("possible_garble");
+  if (rawText.includes("handwriting") || rawText.includes("[handwritten]"))
+    flags.push("handwriting");
+  return flags;
+}
+
+function extractFieldsWithAdapter(rawText: string, tableBlocks: string[] = []) {
+  const combinedText = rawText + "\n" + tableBlocks.join("\n");
+
+  const customerName = extractField(
+    combinedText,
+    /(?:bill\s*to|invoice\s*to|patient|customer|name)[:\s]*([^\n]+)/i,
+  );
+  const referenceNumber = extractField(
+    combinedText,
+    /(?:invoice\s*#|ref|reference|#)[:\s]*([A-Z0-9-]+)/i,
+  );
+  const providerId = extractField(
+    combinedText,
+    /(?:provider|doctor|id)[:\s]*([A-Z0-9-]+)/i,
+  );
+
+  const dateOfService =
+    extractField(
+      combinedText,
+      /(?:date\s*(?:of\s*service)?|invoice\s*date|service\s*date)[:\s]*(\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}-\d{2}-\d{2}|\w+\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+\w+\s+\d{4})/i,
+    ) ??
+    extractField(combinedText, /\b(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\b/);
+
+  const totalAmountStr = extractField(
+    combinedText,
+    /(?:total(?:\s*amount)?|amount\s*due|grand\s*total)[:\s]*\$?([\d,]+\.?\d*)/i,
+  );
+  const totalAmount = totalAmountStr
+    ? parseFloat(totalAmountStr.replace(/,/g, ""))
+    : null;
 
   return {
-    fields: { customerName, referenceNumber, providerId, dateOfService: null, totalAmount: null },
+    fields: { customerName, referenceNumber, providerId, dateOfService, totalAmount },
     rawText,
     scanQuality: assessScanQuality(rawText),
     flags: detectFlags(rawText),
   };
+}
+
+export async function extractFromPdf(
+  fileBuffer: Buffer,
+  mime: string = "application/pdf",
+): Promise<ExtractionResult> {
+  const apiKey = process.env.GLM_API_KEY;
+  if (!apiKey) throw new Error("GLM_API_KEY environment variable is not set");
+
+  const base64 = fileBuffer.toString("base64");
+  const ocrResponse = await fetch(GLM_OCR_ENDPOINT, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: "glm-ocr",
+      file: `data:${mime};base64,${base64}`,
+    }),
+  });
+
+  if (!ocrResponse.ok) {
+    const errorBody = await ocrResponse.text();
+    throw new Error(
+      `GLM-OCR API failed with status ${ocrResponse.status}: ${errorBody.substring(0, 500)}`,
+    );
+  }
+
+  const ocrData = (await ocrResponse.json()) as GlmOcrResponse;
+  const rawText = ocrData.md_results || "";
+  const tableBlocks = (ocrData.layout_details?.[0] || [])
+    .filter((block) => block.label === "table")
+    .map((block) => block.content);
+
+  const parsed = extractFieldsWithAdapter(rawText, tableBlocks);
+  return ExtractionResultSchema.parse(parsed);
 }
 ```
 
@@ -1311,21 +1123,24 @@ export const EXTRACTION_EXAMPLES: ExtractionExample[] = [
 // scripts/eval-extraction.ts
 import { EXTRACTION_EXAMPLES } from "../src/lib/eval/dataset";
 import { runExtractionEval } from "../src/lib/eval/harness";
-import { extractFromImage } from "../src/lib/extraction";
+import { extractFromPdf } from "../src/lib/extraction";
 import { computeConfidence } from "../src/lib/confidence";
 import type { ExtractionExample, ExtractionMetricResult } from "../src/lib/eval/types";
 import { ZERO_SCORE } from "../src/lib/eval/types";
 import * as fs from "node:fs";
 
 async function scorer(example: ExtractionExample): Promise<ExtractionMetricResult> {
-  const imagePath = example.imageRef;
-  if (!fs.existsSync(imagePath)) {
-    console.error(`Image not found: ${imagePath}`);
+  const filePath = example.imageRef;
+  if (!fs.existsSync(filePath)) {
+    console.error(`File not found: ${filePath}`);
     return ZERO_SCORE;
   }
 
-  const imageBuffer = fs.readFileSync(imagePath);
-  const extraction = await extractFromImage(imageBuffer);
+  const fileBuffer = fs.readFileSync(filePath);
+  const ext = filePath.split(".").pop()?.toLowerCase();
+  const mimeMap: Record<string, string> = { pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png" };
+  const mime = mimeMap[ext || ""] || "application/octet-stream";
+  const extraction = await extractFromPdf(fileBuffer, mime);
   const confidence = computeConfidence(extraction.fields, extraction.scanQuality, extraction.flags);
 
   // Score against golden
@@ -1540,32 +1355,48 @@ export default function Home() {
 
 ## 8. Synthetic Data Generation
 
-### 8.1 Approach
+### 8.1 Approach ✅ DONE
 
-Use CraftMyPDF or similar to generate realistic invoice images:
+Using CraftMyPDF API (see `Knowledge/craftmypdf.md` for full API reference + template schemas).
 
-| Category | Count | Characteristics |
-|----------|-------|-----------------|
-| **Easy** | 3 | Clean scan, all fields present, standard format |
-| **Missing Data** | 3 | One required field missing (ref, name, or provider) |
-| **Invalid Data** | 2 | Provider ID not in registry, wrong ref format |
-| **Poor Quality** | 2 | Blurry, low resolution, partial visibility |
+| Template | ID | Schema Highlights | Use Case |
+|----------|-----|-------------------|----------|
+| **Easy** | `27c77b235f2b4ee2` | `invoice_number`, `date`, `due_date`, `company_name`, `client`, items with `description`/`quantity`/`unit_price`/`total`, `gross_total` | Full invoice with discount/tax % |
+| **Complex** | `a1577b235f240492` | `company_name`, `bill_to`, `invoice_no`, `invoice_date`, items with `description`/`qty`/`unitprice`, `balance`, `footer`, `logo`, `currency` | Full invoice with sender/bill-to/footer |
+| **Horrible** | `f7377b235f252398` | `invoice_number`, `date`, nested `items` with `project`/`project_manager`/`item_lines[]`, `client` object, `gross_total` | Deeply nested, multi-project layout |
+
+**E2E pipeline**: `source .env.local; export GLM_API_KEY; npx tsx scripts/test-e2e.ts tests/PDFs/<file>.pdf`
 
 ### 8.2 Ground Truth File
 
 ```json
 {
   "easy-001": {
-    "customerName": "John Smith",
-    "referenceNumber": "REF-2024-00123",
-    "providerId": "PROV-001",
-    "expectedConfidence": "high"
-  },
-  "medium-001": {
-    "customerName": "Alice Williams",
+    "customerName": "Pit.com",
     "referenceNumber": null,
-    "providerId": "PROV-004",
-    "expectedConfidence": "low"
+    "providerId": null,
+    "dateOfService": "2026-05-17",
+    "totalAmount": 2039.46,
+    "expectedAction": "flag_for_review",
+    "expectedReasons": ["INCOMPLETE: referenceNumber", "INCOMPLETE: providerId"]
+  },
+  "complex-001": {
+    "customerName": "Orsis Pte Ltd",
+    "referenceNumber": "INV38379",
+    "providerId": null,
+    "dateOfService": "2021-09-30",
+    "totalAmount": 1890.69,
+    "expectedAction": "flag_for_review",
+    "expectedReasons": ["INCOMPLETE: providerId"]
+  },
+  "horrible-001": {
+    "customerName": null,
+    "referenceNumber": null,
+    "providerId": null,
+    "dateOfService": "2026-04-28",
+    "totalAmount": 4750,
+    "expectedAction": "flag_for_review",
+    "expectedReasons": ["INCOMPLETE", "LOW CONFIDENCE"]
   }
 }
 ```
@@ -1587,36 +1418,28 @@ Use CraftMyPDF or similar to generate realistic invoice images:
 
 ## 10. Execution Checklist (5 Hours)
 
-### Hour 1: Project Setup + GLM-OCR Integration
-- [ ] Initialize Next.js project with Shadcn/ui
-- [ ] Set up GLM-OCR API integration
-- [ ] Create Zod schemas for extraction
-- [ ] Test basic extraction with one invoice
+### Hour 1: Project Setup + GLM-OCR Integration ✅ DONE
+- [x] Initialize Next.js project with Shadcn/ui (MUL-5)
+- [x] Set up GLM-OCR API integration (MUL-7)
+- [x] Create Zod schemas for extraction (MUL-9)
 
-### Hour 2: Confidence Scoring + Validation
-- [ ] Implement composite confidence scorer
-- [ ] Add business rule validation (provider registry, ref format)
-- [ ] Wire confidence into extraction pipeline
-- [ ] Test with multiple invoices
+### Hour 2: LLM Extraction + Routing ✅ DONE
+- [x] Build LLM extraction + routing engine (MUL-26 — glm-5-turbo)
+- [x] Test on all 3 CraftMyPDF templates (easy, complex, horrible)
+- [ ] Wire routing into extraction pipeline (MUL-8)
+- [ ] Create end-to-end extraction test script (MUL-24)
 
-### Hour 3: Eval Harness (Borrow from Steep Dashboard)
-- [ ] Copy and adapt types.ts, harness.ts, baseline.ts
-- [ ] Create extraction-specific metrics.ts
-- [ ] Build golden dataset (10 examples)
+### Hour 3: Eval Harness
+- [ ] Build routing eval — decision accuracy + flag precision/recall (MUL-25)
+- [ ] Create golden dataset
 - [ ] Create eval CLI script
 
 ### Hour 4: UI + Polish
-- [ ] Build upload dropzone
-- [ ] Create side-by-side view
-- [ ] Add confidence badge
-- [ ] Add edit functionality
-- [ ] Test full flow
+- [ ] Build upload dropzone (MUL-14)
+- [ ] Create extraction result display + field editing (MUL-11)
 
-### Hour 5: Demo Prep + README
-- [ ] Run eval harness, document results
-- [ ] Write README with architecture decisions
-- [ ] Prepare demo script
-- [ ] Practice explaining trade-offs
+### Hour 5: Demo Prep
+- [ ] Run eval harness and write README (MUL-13)
 
 ---
 

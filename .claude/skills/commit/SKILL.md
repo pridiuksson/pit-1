@@ -282,7 +282,7 @@ feat: add churn risk column to org health tab
    - src/lib/pass-rate.ts
 
 2. docs: update pass rate docs to reflect new threshold
-   - Knowledge/development.md
+   - Knowledge/eval.md
 ```
 
 **CI — fix with doc sync:**
@@ -291,7 +291,7 @@ feat: add churn risk column to org health tab
    - src/lib/extraction.ts
 
 2. 🤖 docs: update extraction docs for missing ref handling
-   - Knowledge/development.md
+   - Knowledge/ai-scoring.md
 ```
 Code change and doc update are independent intents → split. Doc describes the fix but can be reverted separately.
 

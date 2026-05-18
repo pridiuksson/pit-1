@@ -98,7 +98,7 @@ Tools: Read, Grep, Glob, Bash.
 
 #### The Integrator *(`--deep` only)*
 
-Mission: Does this follow existing patterns or fight them? Read `Knowledge/development.md` and `Knowledge/infra.md` fully. Audit new touchpoints. Check against key constraints. Map blast radius.
+Mission: Does this follow existing patterns or fight them? Read `Knowledge/infra.md` and `Knowledge/ai-scoring.md` fully. Audit new touchpoints. Check against key constraints. Map blast radius.
 
 Tools: Read, Grep, Glob, Bash.
 
