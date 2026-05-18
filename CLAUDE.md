@@ -15,7 +15,7 @@ Self-contained, externally-deployable skills. Each owns its own code (no imports
 
 | Skill | Purpose | Invocation |
 |-------|---------|------------|
-| **@score-invoice** | PDF → GLM-OCR → LLM extraction → deterministic routing → auto_post or flag_for_review | `@score-invoice <pdf-path-or-dir> [--json] [--summary] [--skip-ocr]` |
+| **@score-invoice** | PDF → GLM-OCR → LLM extraction → deterministic routing → auto_post or flag_for_review | `@score-invoice <pdf-path-or-dir> [--json] [--summary]` |
 | **@generate-pdf** | Natural language → CraftMyPDF → invoice PDF | `@generate-pdf <description>` |
 
 Skills are the authoritative implementations. `src/lib/` is legacy prototype code from the Next.js scaffolding phase.
