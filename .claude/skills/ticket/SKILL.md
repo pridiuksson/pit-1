@@ -59,7 +59,7 @@ Each ticket body MUST follow this exact structure:
 2. **Read `CLAUDE.md` at the project root** (same directory as this repo's `.git`) — this is your operational instruction manual. Follow its Core Workflow and Working Style.
 3. **If a dependency listed below is NOT met** (e.g., a ticket it depends on is not `done`), stop and report. Do not proceed on unmet dependencies.
 
-**Project context**: This is a 5-hour interview prototype — Next.js + Shadcn UI + Vercel AI SDK + Zod + VLM (GLM-OCR or GPT-4o) + TypeScript. No database, synthetic data only. Deployed on Vercel.
+**Project context**: Read `Knowledge/infra.md` and `Knowledge/project.md` at the project root for the authoritative tech stack, architecture, and deployment details. These docs are the source of truth — do NOT rely on any project context from memory or prior conversations.
 
 ---
 
