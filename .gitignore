@@ -40,3 +40,6 @@ next-env.d.ts
 # internal ops docs
 Knowledge/multica.md
 Knowledge/craftmypdf.md
+
+# PII-containing test fixtures (OCR output with real address/email)
+tests/JSONs/easy invoice.json

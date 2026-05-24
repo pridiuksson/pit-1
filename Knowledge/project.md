@@ -206,7 +206,7 @@ This means: **The eval harness is more important than the extraction engine itse
 
 ## 2.5 Architecture Patterns from Steep Dashboard (Inspiration)
 
-The Steep Dashboard project (`/Users/pridiuksson/Code/Steep Dashboard`) has production-grade patterns worth referencing in the system design discussion. These demonstrate enterprise thinking.
+The Steep Dashboard project (a local codebase) has production-grade patterns worth referencing in the system design discussion. These demonstrate enterprise thinking.
 
 ### Pattern 1: Canonical Data Architecture
 
@@ -763,7 +763,7 @@ The threshold (0.80) is **not** arbitrary — it's a business operating point:
 
 ### 6.1 What to Borrow from Steep Dashboard
 
-The Steep Dashboard project at `/Users/pridiuksson/Code/Steep Dashboard` has production-grade eval infrastructure. **Borrow these directly:**
+The Steep Dashboard project (a local codebase) has production-grade eval infrastructure. **Borrow these directly:**
 
 | Component | File Path | What to Adapt |
 |-----------|-----------|---------------|

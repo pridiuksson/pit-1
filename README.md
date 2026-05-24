@@ -278,7 +278,7 @@ Every ticket includes a mandatory preamble: "This ticket body may be outdated. V
 
 ### Peer Review as Acceptance Gate
 
-The `@work` skill requires a peer review before marking any ticket as done. The peer is a different LLM, accessed via CLI, providing genuine model independence. This catches blind spots the executing agent can't see in its own work. The executing agent is explicitly told to push back on wrong feedback and accept valid criticism — it exercises judgment, not deference.
+The `@work` skill requires a peer review before marking any ticket as done. The peer is a different LLM, accessed via CLI, providing genuine model independence. This catches blind spots the executing agent can't see in its own work. The executing agent is explicitly told to push back on wrong feedback and accept valid criticism to exercise own facts-based judgment.
 
 ### No Checkout PR Creation
 
@@ -308,7 +308,7 @@ The `@create-pr` skill creates branches and pushes without ever running `git che
 │   ├── multica.md            ← Ticket tracking & Multica integration
 │   ├── craftmypdf.md         ← Template schemas & PDF generation
 │   └── objective.md          ← Product brief & requirements
-├── src/                      ← Next.js scaffolding (legacy)
+├── src/                      ← Next.js scaffolding (for tests)
 ├── tests/
 │   ├── PDFs/                 ← Generated test invoices
 │   ├── JSONs/                ← Saved OCR responses
@@ -352,5 +352,3 @@ npx tsx .claude/skills/generate-pdf/scripts/generate.ts --template=easy --output
 **Observer-only evaluation prevents degenerate loops.** An eval system that can modify what it evaluates will eventually optimize for easy tests. Separating diagnosis from treatment keeps the eval honest.
 
 **Vision as a fallback tier is underrated.** When OCR can't read styled text in images, a vision model can. The three-stage NPI resolution (LLM → regex → vision) is a pattern that generalizes: escalate from cheap/fast to expensive/slow, with each tier catching what the previous one missed.
-
-**Regex was the wrong abstraction for structured OCR output.** The project initially used a regex-based extraction adapter that concatenated GLM-OCR's structured JSON into one big string and regex-parsed it. This threw away the labeled blocks, semantic types, and positions that the OCR API already provided — the regex for `customerName` grabbed "Company Email" (matched the `name` alternative), and the `referenceNumber` regex returned "INVOICE" (the label text, not a value). The fix wasn't better regexes — it was recognizing that GLM-OCR produces structured data meant for an LLM, not for pattern matching. This is a general lesson: when an API returns structured output, meet it with structured processing.
