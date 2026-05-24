@@ -1,0 +1,89 @@
+{
+  "md_results": "![](page=0,bbox=[96, 83, 470, 178])\n\n## Invoice\n\n![](page=0,bbox=[1650, 110, 1926, 277])\n\nDate: undefined\n\n<table border=\"1\"><tr><td>Grand Total:</td><td>TypeError:\nCannot read properties of undefined\n(reading 'map') expression:\nformat(sum(\"sub.\n\"number\",\n\"0,0.00\")</td></tr></table>",
+  "layout_details": [
+    [
+      {
+        "bbox_2d": [
+          96,
+          83,
+          470,
+          178
+        ],
+        "index": 0,
+        "label": "image",
+        "native_label": "header_image",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          884,
+          167,
+          1163,
+          279
+        ],
+        "content": "## Invoice",
+        "index": 1,
+        "label": "text",
+        "native_label": "paragraph_title",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          1650,
+          110,
+          1926,
+          277
+        ],
+        "index": 2,
+        "label": "image",
+        "native_label": "header_image",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          1694,
+          320,
+          1910,
+          363
+        ],
+        "content": "Date: undefined",
+        "index": 3,
+        "label": "text",
+        "native_label": "text",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          150,
+          430,
+          1874,
+          830
+        ],
+        "content": "<table border=\"1\"><tr><td>Grand Total:</td><td>TypeError:\nCannot read properties of undefined\n(reading 'map') expression:\nformat(sum(\"sub.\n\"number\",\n\"0,0.00\")</td></tr></table>",
+        "index": 4,
+        "label": "table",
+        "native_label": "table",
+        "height": 2803,
+        "width": 1983
+      }
+    ]
+  ],
+  "data_info": {
+    "num_pages": 1,
+    "pages": [
+      {
+        "height": 2803,
+        "width": 1983
+      }
+    ]
+  },
+  "usage": {
+    "completion_tokens": 65,
+    "prompt_tokens": 960,
+    "total_tokens": 1025
+  }
+}

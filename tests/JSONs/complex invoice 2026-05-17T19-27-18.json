@@ -1,0 +1,133 @@
+{
+  "md_results": "## INVOICE\n\nBILL TO:\n\nN/A\n\nInvoice #: undefined\n\nDate:\n\nDue Date:\n\n<table border=\"1\"><tr><td>No.</td><td>Description</td><td>Quantity</td><td>Unit Price</td><td>Total</td></tr><tr><td></td><td></td><td></td><td>Sub Total:</td><td>TypeError:</td></tr><tr><td></td><td></td><td></td><td>Balance:</td><td>- $0.00</td></tr><tr><td></td><td></td><td></td><td>Total:</td><td>TypeError:</td></tr></table>\n\nundefined",
+  "layout_details": [
+    [
+      {
+        "bbox_2d": [
+          233,
+          202,
+          535,
+          273
+        ],
+        "content": "## INVOICE",
+        "index": 0,
+        "label": "text",
+        "native_label": "paragraph_title",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          227,
+          504,
+          395,
+          555
+        ],
+        "content": "BILL TO:",
+        "index": 1,
+        "label": "text",
+        "native_label": "text",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          229,
+          593,
+          314,
+          639
+        ],
+        "content": "N/A",
+        "index": 2,
+        "label": "text",
+        "native_label": "text",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          1314,
+          450,
+          1524,
+          497
+        ],
+        "content": "Invoice #: undefined",
+        "index": 3,
+        "label": "text",
+        "native_label": "text",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          1316,
+          548,
+          1423,
+          595
+        ],
+        "content": "Date:",
+        "index": 4,
+        "label": "text",
+        "native_label": "text",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          1316,
+          618,
+          1504,
+          666
+        ],
+        "content": "Due Date:",
+        "index": 5,
+        "label": "text",
+        "native_label": "text",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          190,
+          787,
+          1791,
+          1202
+        ],
+        "content": "<table border=\"1\"><tr><td>No.</td><td>Description</td><td>Quantity</td><td>Unit Price</td><td>Total</td></tr><tr><td></td><td></td><td></td><td>Sub Total:</td><td>TypeError:</td></tr><tr><td></td><td></td><td></td><td>Balance:</td><td>- $0.00</td></tr><tr><td></td><td></td><td></td><td>Total:</td><td>TypeError:</td></tr></table>",
+        "index": 6,
+        "label": "table",
+        "native_label": "table",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          872,
+          2578,
+          1107,
+          2630
+        ],
+        "content": "undefined",
+        "index": 7,
+        "label": "text",
+        "native_label": "text",
+        "height": 2803,
+        "width": 1983
+      }
+    ]
+  ],
+  "data_info": {
+    "num_pages": 1,
+    "pages": [
+      {
+        "height": 2803,
+        "width": 1983
+      }
+    ]
+  },
+  "usage": {
+    "completion_tokens": 163,
+    "prompt_tokens": 1135,
+    "total_tokens": 1298
+  }
+}

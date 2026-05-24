@@ -1,0 +1,93 @@
+{
+  "md_results": "## HEALTHCARE REFERRAL INVOICE\n\n**Provider:** Dr. Sarah Chen, MD\n**NPI:** 1234567890\n**Facility:** Metro Health Clinic\n\n---\n\n**Bill To:**\nHealthyCo Insurance Group\n100 Wellness Blvd, Suite 400\nSan Francisco, CA 94102\n\n---\n\n**Invoice #:** HC-2026-0042\n**Date of Service:** 2026-05-15\n**Due Date:** 2026-06-15\n\n---\n\n| No. | Description | Qty | Unit Price | Total |\n|-----|------------|-----|-----------|-------|\n| 1 | Annual Physical Exam | 1 | $250.00 | $250.00 |\n| 2 | Blood Panel (CBC) | 1 | $120.00 | $120.00 |\n| 3 | Cholesterol Screening | 1 | $85.00 | $85.00 |\n\n---\n\n**Subtotal:** $455.00\n**Tax (0%):** $0.00\n**Total:** $455.00",
+  "layout_details": [
+    [
+      {
+        "bbox_2d": [71, 57, 246, 234],
+        "index": 0,
+        "label": "text",
+        "native_label": "paragraph_title",
+        "content": "## HEALTHCARE REFERRAL INVOICE",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [71, 280, 700, 420],
+        "index": 1,
+        "label": "text",
+        "native_label": "text",
+        "content": "**Provider:** Dr. Sarah Chen, MD\n**NPI:** 1234567890\n**Facility:** Metro Health Clinic",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [71, 470, 700, 580],
+        "index": 2,
+        "label": "text",
+        "native_label": "text",
+        "content": "**Bill To:**\nHealthyCo Insurance Group\n100 Wellness Blvd, Suite 400\nSan Francisco, CA 94102",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [1316, 449, 1702, 499],
+        "index": 3,
+        "label": "text",
+        "native_label": "text",
+        "content": "**Invoice #:** HC-2026-0042",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [1316, 540, 1764, 596],
+        "index": 4,
+        "label": "text",
+        "native_label": "text",
+        "content": "**Date of Service:** 2026-05-15",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [189, 700, 1792, 1050],
+        "index": 5,
+        "label": "table",
+        "native_label": "table",
+        "content": "| No. | Description | Qty | Unit Price | Total |\n|-----|------------|-----|-----------|-------|\n| 1 | Annual Physical Exam | 1 | $250.00 | $250.00 |\n| 2 | Blood Panel (CBC) | 1 | $120.00 | $120.00 |\n| 3 | Cholesterol Screening | 1 | $85.00 | $85.00 |",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [1173, 1100, 1722, 1156],
+        "index": 6,
+        "label": "text",
+        "native_label": "text",
+        "content": "**Subtotal:** $455.00",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [1173, 1200, 1722, 1256],
+        "index": 7,
+        "label": "text",
+        "native_label": "text",
+        "content": "**Total:** $455.00",
+        "height": 2803,
+        "width": 1983
+      }
+    ]
+  ],
+  "data_info": {
+    "num_pages": 1,
+    "pages": [
+      {
+        "height": 2803,
+        "width": 1983
+      }
+    ]
+  },
+  "usage": {
+    "completion_tokens": 0,
+    "prompt_tokens": 0,
+    "total_tokens": 0
+  }
+}

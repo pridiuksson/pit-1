@@ -1,0 +1,158 @@
+{
+  "md_results": "![](page=0,bbox=[71, 58, 246, 234])\n\n![](page=0,bbox=[465, 58, 1181, 220])\n\nInvoice No: INV38379\n\nDate: 2021-09-30\n\n## Invoice To:\n\nDue Date: 2021-09-30\n\n## Orsis Pte Ltd\n\n2769 Nutter Street,\n\nKansas City, Missouri\n\n64105\n\n<table border=\"1\"><tr><td>No.</td><td>Description</td><td>Quantity</td><td>Unit Price</td><td>Total</td></tr><tr><td>1</td><td>Social Media Page</td><td>8 Hours</td><td>40</td><td>320.00</td></tr><tr><td>2</td><td>IT Consulting</td><td>20 Hours</td><td>50</td><td>1,000.00</td></tr><tr><td>3</td><td>Software Development</td><td>2 Hours</td><td>60</td><td>120.00</td></tr><tr><td>4</td><td>Web Design&amp;Elementor Theme</td><td>5 Hours</td><td>40</td><td>200.00</td></tr><tr><td>5</td><td>AWS Webservices</td><td>10 Hours</td><td>50</td><td>500.00</td></tr><tr><td colspan=\"3\">Other Comments：\n(1) Payment due in 30 days\n(2) Please include the invoice number in the cheque</td><td>Sub Total：\nDiscount\nTax 7%：\nTotal：</td><td>2,140.00\n-107.00\n-149.80\n1,890.69</td></tr></table>\n\n![](page=0,bbox=[504, 2613, 660, 2720])",
+  "layout_details": [
+    [
+      {
+        "bbox_2d": [
+          71,
+          58,
+          246,
+          234
+        ],
+        "index": 0,
+        "label": "image",
+        "native_label": "header_image",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          465,
+          58,
+          1181,
+          220
+        ],
+        "index": 1,
+        "label": "image",
+        "native_label": "header_image",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          85,
+          432,
+          514,
+          484
+        ],
+        "content": "Invoice No: INV38379",
+        "index": 2,
+        "label": "text",
+        "native_label": "text",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          85,
+          522,
+          429,
+          574
+        ],
+        "content": "Date: 2021-09-30",
+        "index": 3,
+        "label": "text",
+        "native_label": "text",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          1125,
+          367,
+          1378,
+          424
+        ],
+        "content": "## Invoice To:",
+        "index": 4,
+        "label": "text",
+        "native_label": "paragraph_title",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          84,
+          613,
+          516,
+          667
+        ],
+        "content": "Due Date: 2021-09-30",
+        "index": 5,
+        "label": "text",
+        "native_label": "text",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          1151,
+          457,
+          1443,
+          513
+        ],
+        "content": "## Orsis Pte Ltd",
+        "index": 6,
+        "label": "text",
+        "native_label": "paragraph_title",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          1157,
+          527,
+          1534,
+          684
+        ],
+        "content": "2769 Nutter Street,\n\nKansas City, Missouri\n\n64105",
+        "index": 7,
+        "label": "text",
+        "native_label": "text",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          47,
+          760,
+          1932,
+          1513
+        ],
+        "content": "<table border=\"1\"><tr><td>No.</td><td>Description</td><td>Quantity</td><td>Unit Price</td><td>Total</td></tr><tr><td>1</td><td>Social Media Page</td><td>8 Hours</td><td>40</td><td>320.00</td></tr><tr><td>2</td><td>IT Consulting</td><td>20 Hours</td><td>50</td><td>1,000.00</td></tr><tr><td>3</td><td>Software Development</td><td>2 Hours</td><td>60</td><td>120.00</td></tr><tr><td>4</td><td>Web Design&amp;Elementor Theme</td><td>5 Hours</td><td>40</td><td>200.00</td></tr><tr><td>5</td><td>AWS Webservices</td><td>10 Hours</td><td>50</td><td>500.00</td></tr><tr><td colspan=\"3\">Other Comments：\n(1) Payment due in 30 days\n(2) Please include the invoice number in the cheque</td><td>Sub Total：\nDiscount\nTax 7%：\nTotal：</td><td>2,140.00\n-107.00\n-149.80\n1,890.69</td></tr></table>",
+        "index": 8,
+        "label": "table",
+        "native_label": "table",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          504,
+          2613,
+          660,
+          2720
+        ],
+        "index": 9,
+        "label": "image",
+        "native_label": "footer_image",
+        "height": 2803,
+        "width": 1983
+      }
+    ]
+  ],
+  "data_info": {
+    "num_pages": 1,
+    "pages": [
+      {
+        "height": 2803,
+        "width": 1983
+      }
+    ]
+  },
+  "usage": {
+    "completion_tokens": 436,
+    "prompt_tokens": 2093,
+    "total_tokens": 2529
+  }
+}

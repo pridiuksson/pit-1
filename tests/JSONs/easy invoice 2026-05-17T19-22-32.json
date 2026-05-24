@@ -1,0 +1,172 @@
+{
+  "md_results": "![](page=0,bbox=[70, 57, 246, 234])\n\n![](page=0,bbox=[466, 56, 1181, 220])\n\nN/A\n\nInvoice No: undefined\n\nDate: N/A\n\nDue Date: undefined\n\n## Invoice To:\n\nN/A\n\nundefined undefined undefined\n\n<table border=\"1\"><tr><td>No.</td><td>Description</td><td>Quantity</td><td>Unit Price</td><td>Total</td></tr><tr><td colspan=\"2\">Other Comments:</td><td></td><td>Sub Total:</td><td>TypeError:</td></tr><tr><td colspan=\"2\">(1) Payment due in 30 days</td><td></td><td>Discount</td><td>TypeError:</td></tr><tr><td colspan=\"2\">(2) Please include the invoice number in the cheque</td><td></td><td>Tax</td><td>TypeError:</td></tr><tr><td colspan=\"2\"></td><td></td><td>Total:</td><td>TypeError:</td></tr></table>\n\n![](page=0,bbox=[503, 2613, 661, 2720])",
+  "layout_details": [
+    [
+      {
+        "bbox_2d": [
+          70,
+          57,
+          246,
+          234
+        ],
+        "index": 0,
+        "label": "image",
+        "native_label": "header_image",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          466,
+          56,
+          1181,
+          220
+        ],
+        "index": 1,
+        "label": "image",
+        "native_label": "header_image",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          934,
+          236,
+          1018,
+          290
+        ],
+        "content": "N/A",
+        "index": 2,
+        "label": "text",
+        "native_label": "text",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          84,
+          430,
+          527,
+          487
+        ],
+        "content": "Invoice No: undefined",
+        "index": 3,
+        "label": "text",
+        "native_label": "text",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          85,
+          521,
+          281,
+          577
+        ],
+        "content": "Date: N/A",
+        "index": 4,
+        "label": "text",
+        "native_label": "text",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          84,
+          612,
+          494,
+          669
+        ],
+        "content": "Due Date: undefined",
+        "index": 5,
+        "label": "text",
+        "native_label": "text",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          1125,
+          366,
+          1379,
+          426
+        ],
+        "content": "## Invoice To:",
+        "index": 6,
+        "label": "text",
+        "native_label": "paragraph_title",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          1150,
+          457,
+          1244,
+          517
+        ],
+        "content": "N/A",
+        "index": 7,
+        "label": "text",
+        "native_label": "text",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          1157,
+          528,
+          1528,
+          635
+        ],
+        "content": "undefined undefined undefined",
+        "index": 8,
+        "label": "text",
+        "native_label": "text",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          54,
+          766,
+          1897,
+          1122
+        ],
+        "content": "<table border=\"1\"><tr><td>No.</td><td>Description</td><td>Quantity</td><td>Unit Price</td><td>Total</td></tr><tr><td colspan=\"2\">Other Comments:</td><td></td><td>Sub Total:</td><td>TypeError:</td></tr><tr><td colspan=\"2\">(1) Payment due in 30 days</td><td></td><td>Discount</td><td>TypeError:</td></tr><tr><td colspan=\"2\">(2) Please include the invoice number in the cheque</td><td></td><td>Tax</td><td>TypeError:</td></tr><tr><td colspan=\"2\"></td><td></td><td>Total:</td><td>TypeError:</td></tr></table>",
+        "index": 9,
+        "label": "table",
+        "native_label": "table",
+        "height": 2803,
+        "width": 1983
+      },
+      {
+        "bbox_2d": [
+          503,
+          2613,
+          661,
+          2720
+        ],
+        "index": 10,
+        "label": "image",
+        "native_label": "footer_image",
+        "height": 2803,
+        "width": 1983
+      }
+    ]
+  ],
+  "data_info": {
+    "num_pages": 1,
+    "pages": [
+      {
+        "height": 2803,
+        "width": 1983
+      }
+    ]
+  },
+  "usage": {
+    "completion_tokens": 213,
+    "prompt_tokens": 1150,
+    "total_tokens": 1363
+  }
+}
