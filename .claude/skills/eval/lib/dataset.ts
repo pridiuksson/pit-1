@@ -7,33 +7,29 @@
  *
  * Ground truth is calibrated against actual pipeline output (--calibrate).
  * The pipeline processes: PDF → GLM-OCR → LLM extraction → deterministic routing.
- *
- * Known limitation: the CraftMyPDF Easy template renders `company_name` as a
- * styled header image. Any NPI text embedded in `company_name` is invisible to
- * OCR, so providerId is always null for easy-template scenarios. The Complex
- * template's `footer` override is similarly not rendered. This means no
- * scenario currently achieves auto_post — all route to flag_for_review.
+ * When GLM-OCR misses NPIs (text rendered as images), glm-5v-turbo vision
+ * fallback extracts them from the rendered page.
  *
  * Scenario coverage:
- *   10 flag_for_review (various combinations of INCOMPLETE + BUSINESS_RULES)
- *     - 3 "would-be auto_post" (INCOMPLETE only: providerId null)
- *     - 4 single-signal (INCOMPLETE or BUSINESS_RULES)
- *     - 3 multi-signal (INCOMPLETE + BUSINESS_RULES)
+ *   3 auto_post (valid NPIs extracted via vision fallback)
+ *   7 flag_for_review (various combinations of INVALID + BUSINESS_RULES)
+ *     - 1 single-signal INVALID (invalid NPI not in registry)
+ *     - 2 single-signal INCOMPLETE (no NPI, empty invoice)
+ *     - 4 multi-signal (INCOMPLETE + BUSINESS_RULES)
  */
 import type { EvalScenario } from "./types";
 
 export const GOLDEN_DATASET: EvalScenario[] = [
   // ═══════════════════════════════════════════════════════════════════════
-  // "Would-be auto_post" (3) — clean invoices, but providerId is null
-  // because NPIs in company_name render as images (invisible to OCR).
-  // If @score-invoice gains NPI extraction from images, these should
-  // flip back to auto_post.
+  // AUTO_POST scenarios (3) — clean invoices with valid NPIs
+  // extracted via glm-5v-turbo vision fallback (text rendered as
+  // images is invisible to glm-ocr but readable by the vision model).
   // ═══════════════════════════════════════════════════════════════════════
 
   {
     id: "pristine-healthcare-easy",
     description:
-      "Easy template with valid NPI in company_name. NPI renders as image → invisible to OCR → providerId null. All other fields extracted correctly.",
+      "Easy template with valid NPI in company_name (rendered as styled image). Vision fallback extracts NPI. All fields present and valid.",
     template: "easy",
     dataOverrides: {
       company_name: "HealthyCo Medical Group\nNPI: 1234567890",
@@ -42,26 +38,26 @@ export const GOLDEN_DATASET: EvalScenario[] = [
     expectedFields: {
       customerName: "Metro Health Clinic",
       referenceNumber: "INV-2024-00123",
-      providerId: null,
+      providerId: "1234567890",
       dateOfService: "2024-06-15",
       totalAmount: 557.89,
     },
     expectedConfidence: {
       customerName: "high",
       referenceNumber: "high",
-      providerId: "low",
+      providerId: "medium",
       dateOfService: "high",
       totalAmount: "high",
     },
-    expectedAction: "flag_for_review",
-    expectedReasons: ["INCOMPLETE: providerId is null"],
+    expectedAction: "auto_post",
+    expectedReasons: [],
     difficulty: "easy",
     softConfidence: true,
   },
   {
     id: "pristine-healthcare-complex",
     description:
-      "Complex template. Footer with NPI not rendered → providerId null. OCR truncates referenceNumber. Total is exact (no discount/tax on complex template).",
+      "Complex template with valid NPI in footer. Vision fallback extracts NPI. OCR truncates referenceNumber. Total is exact (no discount/tax on complex template).",
     template: "complex",
     dataOverrides: {
       footer: "Provider NPI: 3344556677. Payment due within 30 days.",
@@ -70,26 +66,26 @@ export const GOLDEN_DATASET: EvalScenario[] = [
     expectedFields: {
       customerName: "Cardiology Specialists LLC",
       referenceNumber: "INV-CMPLX-202",
-      providerId: null,
+      providerId: "3344556677",
       dateOfService: "2024-08-22",
       totalAmount: 1205,
     },
     expectedConfidence: {
       customerName: "high",
       referenceNumber: "high",
-      providerId: "low",
+      providerId: "medium",
       dateOfService: "high",
       totalAmount: "high",
     },
-    expectedAction: "flag_for_review",
-    expectedReasons: ["INCOMPLETE: providerId is null"],
+    expectedAction: "auto_post",
+    expectedReasons: [],
     difficulty: "medium",
     softConfidence: true,
   },
   {
     id: "pristine-healthcare-easy-2",
     description:
-      "Easy template with a different valid NPI in company_name. Same image invisibility issue as pristine-healthcare-easy.",
+      "Easy template with a different valid NPI in company_name. Vision fallback extracts NPI. Confirms auto_post works across providers.",
     template: "easy",
     dataOverrides: {
       company_name: "DiagLab Corp\nNPI: 5566778899",
@@ -98,19 +94,19 @@ export const GOLDEN_DATASET: EvalScenario[] = [
     expectedFields: {
       customerName: "Metro Health Clinic",
       referenceNumber: "INV-2024-00123",
-      providerId: null,
+      providerId: "5566778899",
       dateOfService: "2024-06-15",
       totalAmount: 557.89,
     },
     expectedConfidence: {
       customerName: "high",
       referenceNumber: "high",
-      providerId: "low",
+      providerId: "medium",
       dateOfService: "high",
       totalAmount: "high",
     },
-    expectedAction: "flag_for_review",
-    expectedReasons: ["INCOMPLETE: providerId is null"],
+    expectedAction: "auto_post",
+    expectedReasons: [],
     difficulty: "easy",
     softConfidence: true,
   },
@@ -148,7 +144,7 @@ export const GOLDEN_DATASET: EvalScenario[] = [
   {
     id: "invalid-provider",
     description:
-      "Easy template with invalid NPI in company_name. NPI renders as image → providerId is null → INCOMPLETE. Currently tests same signal as missing-provider. When NPI extraction improves, should flip to INVALID (9999999999 not in registry).",
+      "Easy template with invalid NPI (not in registry) in company_name. Vision fallback extracts NPI. Tests INVALID signal.",
     template: "easy",
     dataOverrides: {
       company_name: "Unknown Clinic\nNPI: 9999999999",
@@ -157,19 +153,19 @@ export const GOLDEN_DATASET: EvalScenario[] = [
     expectedFields: {
       customerName: "Metro Health Clinic",
       referenceNumber: "INV-2024-00123",
-      providerId: null,
+      providerId: "9999999999",
       dateOfService: "2024-06-15",
       totalAmount: 557.89,
     },
     expectedConfidence: {
       customerName: "high",
       referenceNumber: "high",
-      providerId: "low",
+      providerId: "medium",
       dateOfService: "high",
       totalAmount: "high",
     },
     expectedAction: "flag_for_review",
-    expectedReasons: ["INCOMPLETE: providerId is null"],
+    expectedReasons: ["INVALID: providerId 9999999999 not in registry"],
     difficulty: "easy",
     softConfidence: true,
   },
@@ -213,7 +209,7 @@ export const GOLDEN_DATASET: EvalScenario[] = [
   {
     id: "zero-amount",
     description:
-      "Easy template with valid NPI in company_name and zero amount. NPI invisible → INCOMPLETE. Zero total → BUSINESS_RULES.",
+      "Easy template with valid NPI in company_name and zero amount. Vision fallback extracts NPI. Zero total → BUSINESS_RULES.",
     template: "easy",
     dataOverrides: {
       company_name: "Greenfield Medical\nNPI: 9988776655",
@@ -231,7 +227,7 @@ export const GOLDEN_DATASET: EvalScenario[] = [
     expectedFields: {
       customerName: "Metro Health Clinic",
       referenceNumber: "INV-2024-00123",
-      providerId: null,
+      providerId: "9988776655",
       dateOfService: "2024-06-15",
       totalAmount: 0,
     },
@@ -239,10 +235,7 @@ export const GOLDEN_DATASET: EvalScenario[] = [
       totalAmount: "high",
     },
     expectedAction: "flag_for_review",
-    expectedReasons: [
-      "INCOMPLETE: providerId is null",
-      "BUSINESS_RULES: totalAmount out of range",
-    ],
+    expectedReasons: ["BUSINESS_RULES: totalAmount out of range"],
     difficulty: "medium",
     softConfidence: true,
   },
@@ -254,7 +247,7 @@ export const GOLDEN_DATASET: EvalScenario[] = [
   {
     id: "old-date",
     description:
-      "Easy template with valid NPI in company_name and date in 1904. NPI invisible → INCOMPLETE. Old date → BUSINESS_RULES.",
+      "Easy template with valid NPI in company_name and date in 1904. Vision fallback extracts NPI. Old date → BUSINESS_RULES.",
     template: "easy",
     dataOverrides: {
       date: "1904-05-08",
@@ -265,7 +258,7 @@ export const GOLDEN_DATASET: EvalScenario[] = [
     expectedFields: {
       customerName: "Metro Health Clinic",
       referenceNumber: "INV-2024-00123",
-      providerId: null,
+      providerId: "9988776655",
       dateOfService: "1904-05-08",
       totalAmount: 557.89,
     },
@@ -273,17 +266,14 @@ export const GOLDEN_DATASET: EvalScenario[] = [
       dateOfService: "high",
     },
     expectedAction: "flag_for_review",
-    expectedReasons: [
-      "INCOMPLETE: providerId is null",
-      "BUSINESS_RULES: dateOfService out of range",
-    ],
+    expectedReasons: ["BUSINESS_RULES: dateOfService out of range"],
     difficulty: "medium",
     softConfidence: true,
   },
   {
     id: "future-date",
     description:
-      "Easy template with valid NPI in company_name and date in 2100. NPI invisible → INCOMPLETE. Future date → BUSINESS_RULES.",
+      "Easy template with valid NPI in company_name and date in 2100. Vision fallback extracts NPI. Future date → BUSINESS_RULES.",
     template: "easy",
     dataOverrides: {
       date: "2100-01-01",
@@ -294,7 +284,7 @@ export const GOLDEN_DATASET: EvalScenario[] = [
     expectedFields: {
       customerName: "Metro Health Clinic",
       referenceNumber: "INV-2024-00123",
-      providerId: null,
+      providerId: "9988776655",
       dateOfService: "2100-01-01",
       totalAmount: 557.89,
     },
@@ -302,17 +292,14 @@ export const GOLDEN_DATASET: EvalScenario[] = [
       dateOfService: "high",
     },
     expectedAction: "flag_for_review",
-    expectedReasons: [
-      "INCOMPLETE: providerId is null",
-      "BUSINESS_RULES: dateOfService out of range",
-    ],
+    expectedReasons: ["BUSINESS_RULES: dateOfService out of range"],
     difficulty: "medium",
     softConfidence: true,
   },
   {
     id: "huge-amount",
     description:
-      "Easy template with valid NPI in company_name and rendered total > $1M. NPI invisible → INCOMPLETE. Amount out of range → BUSINESS_RULES.",
+      "Easy template with valid NPI in company_name and rendered total > $1M. Vision fallback extracts NPI. Amount out of range → BUSINESS_RULES.",
     template: "easy",
     dataOverrides: {
       company_name: "Greenfield Medical\nNPI: 9988776655",
@@ -330,7 +317,7 @@ export const GOLDEN_DATASET: EvalScenario[] = [
     expectedFields: {
       customerName: "Metro Health Clinic",
       referenceNumber: "INV-2024-00123",
-      providerId: null,
+      providerId: "9988776655",
       dateOfService: "2024-06-15",
       totalAmount: 1539000,
     },
@@ -338,10 +325,7 @@ export const GOLDEN_DATASET: EvalScenario[] = [
       totalAmount: "high",
     },
     expectedAction: "flag_for_review",
-    expectedReasons: [
-      "INCOMPLETE: providerId is null",
-      "BUSINESS_RULES: totalAmount out of range",
-    ],
+    expectedReasons: ["BUSINESS_RULES: totalAmount out of range"],
     difficulty: "medium",
     softConfidence: true,
   },
