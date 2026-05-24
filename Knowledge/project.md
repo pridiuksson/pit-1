@@ -1,4 +1,4 @@
-# HealthyCo Referral Processing — Interview Prep & Execution Plan
+# HealthyCo Referral Processing
 
 ## ⚡ NEXT IMMEDIATE DELIVERY: Simplify Ingestion + Build LLM-as-Judge Scoring
 
@@ -188,7 +188,7 @@ This means: **The eval harness is more important than the extraction engine itse
 
 ---
 
-### Deliverable B: Coding Task — F1.2 (45 mins demo)
+### Deliverable B: Task F1.2
 
 **What to build:**
 1. **Extraction Engine** — Takes invoice image → returns structured fields via GLM-OCR
@@ -1468,20 +1468,3 @@ Using CraftMyPDF API (see `Knowledge/craftmypdf.md` for full API reference + tem
 - Threshold as business decision
 
 ---
-
-## 12. Key Talking Points for Questions
-
-**Q: Why GLM-OCR over AWS Textract?**
-A: "GLM-OCR achieves SOTA on document benchmarks at 0.9B params. It handles complex layouts, tables, and handwriting better than traditional OCR. At $0.03/M tokens, it's cost-effective. For production, we'd benchmark both on our specific document types."
-
-**Q: How do you handle LLM overconfidence?**
-A: "LLMs are systematically overconfident — they say 0.95 and are wrong 30% of the time. That's why extraction confidence is only 35% of the composite. The other 65% comes from structural signals: completeness, validation, and scan quality. The eval harness measures how much we can actually trust the LLM's self-reported confidence."
-
-**Q: How would you improve accuracy with more data?**
-A: "Three approaches: 1) Fine-tune the OCR model on our specific document format, 2) Add more business rules to the validation layer, 3) Use the human corrections from the exception queue as training data. The eval harness lets us measure the impact of each change."
-
-**Q: What about PII handling?**
-A: "Uploaded files are not persisted. GLM-OCR API calls are the only data boundary. We'd add: zero-data-retention API contracts, encryption at rest and in transit, audit logging, and RBAC. For the prototype, we document this explicitly."
-
-**Q: What should be platformized?**
-A: "Three components: 1) SharePoint Connector — reusable for any document ingestion, 2) NetSuite API Client — reusable for any ERP integration, 3) Side-by-Side PDF Viewer — reusable for any document review workflow. Each has clear interfaces and can be maintained by the Platform Engineering team."
