@@ -10,6 +10,7 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { generateText } from "ai";
 import { z } from "zod";
 import type { GlmOcrResponse } from "./schemas";
+import { resolveNpiVision } from "./extraction";
 
 // ---------------------------------------------------------------------------
 // LLM provider — Zhipu AI OpenAI-compatible endpoint
@@ -250,6 +251,7 @@ export function extractNpiFromOcrText(ocrText: string): string | null {
 
 export async function routeInvoice(
   ocrJson: GlmOcrResponse,
+  fileBuffer?: Buffer,
 ): Promise<RoutingDecision> {
   // Call LLM — GLM-5-turbo returns JSON in text content (no structured output support).
   // We parse and validate client-side with Zod.
@@ -277,6 +279,16 @@ export async function routeInvoice(
     const regexNpi = extractNpiFromOcrText(ocrJson.md_results);
     if (regexNpi !== null) {
       output.providerId = regexNpi;
+      output.providerIdConfidence = "medium";
+    }
+  }
+
+  // Vision NPI fallback — if regex also failed, use glm-5v-turbo to read text in images
+  // (e.g., styled headers where NPIs are rendered as graphics, invisible to GLM-OCR)
+  if (output.providerId === null && fileBuffer) {
+    const visionNpi = await resolveNpiVision(fileBuffer);
+    if (visionNpi !== null) {
+      output.providerId = visionNpi;
       output.providerIdConfidence = "medium";
     }
   }

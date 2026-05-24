@@ -87,7 +87,7 @@ async function scorePdf(pdfPath: string): Promise<ScoreResult> {
     const mime = mimeMap[ext || ""] || "application/octet-stream";
 
     const ocrJson = await extractFromPdf(fileBuffer, mime);
-    const decision = await routeInvoice(ocrJson);
+    const decision = await routeInvoice(ocrJson, fileBuffer);
 
     return {
       file: fileName,
