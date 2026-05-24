@@ -1,196 +1,292 @@
-High-Level Overview: Confidence Scoring for F1.2
+# Routing Rules for F1.2
 
-### The Core Insight
-
-Confidence scoring in F1.2 is not one number — it's a **decision function** that answers: "Should this referral be auto-posted to the ERP, or does it need a human?" That decision has direct financial consequences (a bad auto-post = a billing error in NetSuite). So the scoring system needs to be both *accurate* and *auditable*.
-
-### How Confidence Scoring Works
-
-The system computes a composite confidence score from four independent signals:
+## The Core Design
 
 ```
-┌─────────────────────────────────────────────────────┐
-│                Confidence Composite                  │
-├──────────────┬──────────────┬───────────────┬────────┤
-│  Extraction  │  Completeness│  Validation   │  Scan  │
-│  Confidence  │     Score    │    Score      │ Quality│
-│    (0.35)    │    (0.25)    │    (0.25)     │ (0.15) │
-├──────────────┼──────────────┼───────────────┼────────┤
-│ LLM-reported │ % of required│ Known provider│ LLM    │
-│ per-field    │ fields that  │ ID? Valid ref │ flags: │
-│ confidence   │ were         │ format? Valid │ bad    │
-│ (weighted by │ extracted    │ cost center?  │ scan,  │
-│ field        │              │               │ blurry │
-│ importance)  │              │               │        │
-└──────────────┴──────────────┴───────────────┴────────┘
-         ↓ Weighted sum
-    Overall Confidence (0-1)
-         ↓ Threshold
-    High (≥0.80) → Auto-post to ERP
-    Low  (<0.80) → Route to Exception Queue
+GLM-OCR JSON
+┌──────────────────┐
+│ md_results       │          LLM (generateText + Output.object)
+│ data_info        │────────→ Extract fields + per-field confidence
+│                  │          Flag suspicious documents
+└──────────────────┘          ┌──────────────────────┐
+                              │ fields + confidence   │
+                              │ suspicious: boolean   │
+                              │ suspicion_reasons: [] │
+                              └──────────┬───────────┘
+                                         │
+                              ┌──────────▼───────────┐
+                              │  Code (deterministic) │
+                              │  INCOMPLETE?  → flag  │
+                              │  LOW CONF?    → flag  │
+                              │  SUSPICIOUS?  → flag  │
+                              │  Neither? → auto-post │
+                              └──────────────────────┘
 ```
 
-**Why these weights:**
+Three concerns, three places:
+1. **LLM** extracts fields, reports per-field confidence, flags if suspicious
+2. **Code** makes the routing decision — deterministic, testable, version-controlled
+3. **Zod** validates the shape — catches LLM hallucination
 
-- **Extraction confidence (0.35)**: The LLM's self-reported confidence per field, weighted by field importance (Reference Number > Provider ID > Customer Name). But — and this is critical — LLMs are systematically overconfident. They say "0.95" and are wrong 30% of the time. So extraction confidence is *one input*, not the whole answer. The eval harness (Deliverable 4) will tell you how much to actually trust it.
+## What the LLM Does
 
-- **Completeness (0.25)**: Binary per field — did the LLM return a value, or `null`? If Reference Number is missing, that's a hard fail regardless of other scores. This signal is cheap, reliable, and doesn't depend on LLM calibration.
+One `generateText` + `Output.object()` call (current AI SDK API, replaces deprecated `generateObject`). Model: `glm-5-turbo` via `@ai-sdk/openai-compatible`. Input: `md_results` from GLM-OCR (skip `layout_details` — bounding boxes are useless for extraction, expensive in tokens). Output schema:
 
-- **Validation (0.25)**: Does the extracted data match known patterns? Provider ID exists in the registry. Reference Number matches the expected format (e.g., `REF-YYYY-NNNNN`). Cost center is valid. These are deterministic checks — no LLM uncertainty. For the prototype, use a hardcoded registry/mock. In production, this hits the real provider database.
+```typescript
+// src/lib/routing.ts — ACTUAL IMPLEMENTED SCHEMA
+const ConfidenceLevel = z.enum(["high", "medium", "low"]);
 
-- **Scan quality (0.15)**: The LLM flags issues like `bad_scan`, `blurry`, `missing_page`, `handwriting`. These are pre-extraction signals — if the scan is bad, the extraction is likely wrong regardless of what the LLM reports. Weighted lowest because it's the least precise signal.
+export const ExtractionAndRoutingSchema = z.object({
+  customerName: z.union([z.string(), z.null()]),
+  customerNameConfidence: ConfidenceLevel,
+  referenceNumber: z.union([z.string(), z.null()]),
+  referenceNumberConfidence: ConfidenceLevel,
+  providerId: z.union([z.string(), z.null()]),
+  providerIdConfidence: ConfidenceLevel,
+  dateOfService: z.union([z.string(), z.null()]),
+  dateOfServiceConfidence: ConfidenceLevel,
+  totalAmount: z.union([z.string(), z.number(), z.null()]),
+  totalAmountConfidence: ConfidenceLevel,
+  suspicious: z.boolean(),
+  suspicionReasons: z.array(z.string()).default([]),
+});
+```
 
-**The threshold (0.80) is a business decision, not a technical one.** The eval harness produces a precision-recall curve: at threshold 0.70, you auto-post 80% of referrals but 5% are wrong; at 0.90, you auto-post 50% but only 1% are wrong. The business picks their operating point based on the cost of a bad post vs. the cost of manual review.
+> **Why flat instead of nested?** GLM models return confidence as suffixed fields naturally (e.g. `customerNameConfidence`). Nested `{value, confidence}` objects caused inconsistent output — the model sometimes flattened them, sometimes wrapped them in `{"answer": {...}}`. The flat suffixed pattern matches the model's natural output shape, eliminating parse failures. Discovered through iterative testing on `glm-5.1`, retained for `glm-5-turbo`.
 
----
+The prompt tells the LLM to flag `suspicious: true` when:
+- Date looks wrong (future, very old, or impossible format)
+- Amount looks unusual (zero, negative, suspiciously large)
+- Document doesn't look like an invoice
+- Any extracted text looks garbled or corrupted
 
-## Deliverables in Execution Order
+That's the SUSPICIOUS rule — the LLM uses its judgment. INCOMPLETE is **not** in the prompt. It's handled in code.
 
-### Deliverable 1: Working Extractor + First Labeled Examples
+## What the Code Does
 
-**Goal**: A pipeline that takes a PDF/image and returns structured billing fields with per-field confidence. Simultaneously, start building the labeled dataset.
+```typescript
+// src/lib/routing.ts — ACTUAL IMPLEMENTED ROUTING DECISION
+export interface RoutingDecision {
+  action: "auto_post" | "flag_for_review";
+  reasons: string[];
+  fields: {
+    customerName: string | null;
+    referenceNumber: string | null;
+    providerId: string | null;
+    dateOfService: string | null;
+    totalAmount: number | null;
+  };
+  perFieldConfidence: Record<string, "high" | "medium" | "low">;
+}
+```
 
-**What to build:**
-- Next.js app with single page: drag-drop upload → API call → results display
-- API route: receive file → Claude native PDF support → structured JSON extraction
-- Zod schema for extraction result validation
-- shadcn UI showing extracted fields with confidence indicators and flags
+Routing rules (deterministic, in code):
+1. **INCOMPLETE** — required fields null? Check `customerName`, `referenceNumber`, `providerId`. If any is `null`, add `missing_field:<name>` to reasons.
+2. **LOW CONFIDENCE** — any field with `"low"` confidence? Add `low_confidence:<name>` to reasons.
+3. **SUSPICIOUS** — LLM flagged `suspicious: true`? Add the `suspicionReasons` to reasons.
+4. **totalAmount** gets stripped of non-numeric chars: `Number(String(object.totalAmount).replace(/[^0-9.\-]/g, ""))`.
+5. If `reasons.length > 0` → `flag_for_review`, else → `auto_post`.
 
-**What to borrow from Steep Dashboard:**
-- The single-page architecture pattern (upload → API → React state → render)
-- Zod schema validation on LLM output
-- The `maxDuration` and body size config patterns
+**INCOMPLETE is deterministic.** The field is null or it isn't. Same input, same output, every time.
 
-**In parallel**: Label 10-15 referral documents. Each label includes: correct field values, expected confidence level (High/Low), known quality flags. Start with the documents you have — even 5 labeled examples lets you validate the extractor on Day 1.
+**LOW CONFIDENCE is deterministic given the LLM output.** The LLM says `confidence: "low"` or it doesn't. The routing code just checks.
 
-**Data handling**: Uploaded files are not persisted. Claude API calls are the only data boundary. Document this explicitly — for a healthcare system, even a prototype needs to state its PII posture.
+**SUSPICIOUS is LLM judgment.** This is the only non-deterministic part. The LLM might jitter on edge cases. That's fine — it's a judgment call, and you can explain that honestly.
 
-**Source for validation rules**: For the prototype, use a hardcoded provider registry (array of known provider IDs) and regex patterns for reference numbers. Document that production would hit the real provider database.
+## Why This Design
 
-**Done when**: You can upload a referral PDF and see extracted fields with confidence scores in the UI.
+| Decision | Why |
+|----------|-----|
+| LLM extracts fields (not regex) | GLM-OCR JSON is natural LLM food. Regex on markdown is brittle. |
+| Per-field confidence | Feature is literally called "Confidence Scoring." This is the demo differentiator. |
+| Routing in code (not prompt) | Deterministic, testable, version-controlled. Interviewers can read the rules. |
+| Skip `layout_details` | Bounding boxes don't help extract "Customer Name." Save tokens. |
+| `suspicious` is boolean + reasons | LLM does the judgment, code does the routing. Split concerns. |
 
----
+## Implementation Gotchas
 
-### Deliverable 2: Confidence Scoring Layer
+### glm-5-turbo over glm-5.1
+Started with `glm-5.1` but it had poor schema compliance — it restructured the JSON output arbitrarily (wrapping in `{"answer": {...}}`, flattening nested objects, returning markdown code fences instead of raw JSON). `glm-5-turbo` respects the schema shape reliably and is faster.
 
-**Goal**: Transform raw per-field confidence into a composite score that makes the auto-post vs. human-review decision.
+### generateText + Output.object() (not generateObject)
+The AI SDK v7 docs recommend `generateText` with `output: Output.object({ schema })` over the deprecated `generateObject`. Both work with `glm-5-turbo`, but `generateText` is the current documented API.
 
-**What to build:**
-- `lib/confidence.ts`: Composite scorer with the four signals above
-- Validation checks: provider ID lookup, reference number format, cost center validation
-- `classifyConfidence(score: number): "high" | "low"` with configurable threshold
-- Wire into the UI: show the composite score, the breakdown by signal, and the classification
+### AI SDK structured output limitation
+The `@ai-sdk/openai-compatible` provider doesn't support `responseFormat` with Zhipu AI. The SDK warning: `"responseFormat" is not supported. JSON response format schema is only supported with structuredOutputs`. This doesn't break functionality — `Output.object()` still works via tool calling under the hood — but schema enforcement is client-side only.
 
-**What to borrow from Steep Dashboard:**
-- The weighted composite pattern from `eval/metrics.ts` (different weights, same structure)
-- The "field repurposing" concept — different signals mapped to a common scale
+### Direct client init (not lazy)
+The Zhipu AI client is created at module scope with `createOpenAICompatible(...)`. The API key is read from `process.env.GLM_API_KEY`. When running via `npx tsx`, the env var must be loaded before execution (`source .env.local; export GLM_API_KEY`). No lazy init needed — the key is available at import time in Next.js (via `next.config` env loading), and scripts load it explicitly.
 
-**Key design decision**: The composite scorer is a pure function. No side effects, no LLM calls. This makes it testable, auditable, and swappable. If the business changes the weights or threshold, you change a config object, not pipeline code.
+### totalAmount as string
+The schema accepts `z.union([z.string(), z.number(), z.null()])` for `totalAmount` because LLMs sometimes return numbers as strings (e.g. `"$4,750.00"`). The routing code strips non-numeric characters: `Number(String(object.totalAmount).replace(/[^0-9.\-]/g, ""))`.
 
-**Done when**: Every extraction result shows a composite confidence score, a breakdown by signal, and a High/Low classification.
+### suspicionReasons default
+`suspicionReasons` uses `.default([])` because the LLM sometimes omits the field when `suspicious: false`. Without the default, Zod validation fails on the missing key.
 
----
+## What the Eval Measures
 
-### Deliverable 3: Labeled Eval Dataset
+**Two metrics. Both trivially explainable.**
 
-**Goal**: A dataset of labeled referral documents that the eval harness can run against.
+### Metric 1: Field Extraction Accuracy
 
-**What to build:**
-- `eval/dataset.ts`: 15-20 labeled examples as TypeScript constants
-- Each example: `{ id, documentRef, goldenFields, expectedConfidence, expectedFlags }`
-- `eval/types.ts`: `ExtractionExample`, `ExtractionResult`, `MetricResult` types
+Did we extract the right values? Compare LLM-extracted fields to golden values.
 
-**What to borrow from Steep Dashboard:**
-- The `EvalExample` type structure (golden labels alongside input)
-- The dataset module pattern (exported arrays of labeled examples)
-- The `ZERO_SCORE` constant for error fallbacks
+```
+Field accuracy: 85% (17/20 fields correct)
+  customerName:    100% (2/2)
+  referenceNumber:  50% (1/2)  ← easy invoice returned "Invoice No" not the actual number
+  providerId:        0% (0/2)  ← not present in test invoices
+  dateOfService:   100% (2/2)
+  totalAmount:     100% (2/2)
+```
 
-**Dataset composition** (aim for coverage of failure modes):
-- 5 "easy" referrals: clean scans, all fields present, standard format
-- 5 "medium" referrals: slightly degraded scans, one field ambiguous
-- 5 "hard" referrals: bad scans, missing fields, unusual formats
-- 5 edge cases: multi-page referrals, handwriting, non-standard provider
+### Metric 2: Routing Accuracy
 
-**HIPAA note**: Use de-identified documents or synthetic referrals derived from real templates. If using real documents, ensure de-identification before they enter the eval dataset. Document the policy.
+Did we route correctly? Compare routing decision to expected.
 
-**Done when**: You have 15+ labeled examples covering easy, medium, hard, and edge-case referrals.
+```
+Routing accuracy: 100% (2/2 correct)
+  easy invoice:    flag_for_review ✓ (missing providerId, future date)
+  complex invoice: flag_for_review ✓ (missing providerId, old date)
+```
 
----
+### Eval Schema
 
-### Deliverable 4: Eval Harness
+```typescript
+interface EvalExample {
+  id: string;
+  file: string;
+  expectedFields: Record<string, string | number | null>;
+  expectedAction: "auto_post" | "flag_for_review";
+  expectedReasons: string[];   // substring match, not exact
+  difficulty: "easy" | "medium" | "hard";
+}
 
-**Goal**: A script that runs the extraction pipeline against the labeled dataset, scores results, and prints a report.
+interface EvalResult {
+  fieldAccuracy: number;
+  perFieldAccuracy: Record<string, number>;
+  routingAccuracy: number;
+  total: number;
+  failures: EvalFailure[];
+}
+```
 
-**What to build:**
-- `scripts/eval-extraction.ts`: CLI entry point
-- `eval/metrics.ts`: Scoring functions
-  - ID fields (Reference Number, Provider ID): **exact match only**. Binary. A partially correct reference number is a billing error, not a near-miss.
-  - Name fields (Customer Name): normalized exact match (lowercase, trimmed, collapsed whitespace)
-  - Confidence accuracy: "did the High/Low classification match the expected label?"
-- `eval/harness.ts`: `runEval()` — iterate examples, call extraction, score, aggregate
-- Report: per-example scores + aggregate field accuracy + confidence classification accuracy
+### What the Numbers Tell You
 
-**What to borrow from Steep Dashboard:**
-- The `runEval()` harness pattern (iterate → score → aggregate → report failures)
-- The `EvalScorer` abstraction (caller-supplied function, harness is pipeline-agnostic)
-- The per-example timeout pattern (AbortController, 30-90s per example)
-- The `ZERO_SCORE` fallback on error
-- The failure detection (flag examples where any metric < threshold)
-- The stdout report format (table with per-field accuracy)
+| Scenario | Means | Fix |
+|----------|-------|-----|
+| Field accuracy high, routing accuracy low | Extraction works, routing rules are wrong | Adjust routing code or prompt |
+| Field accuracy low, routing accuracy high | Extraction is bad but you're catching it | Better prompt or model |
+| Both low | Fundamental pipeline issues | Fix extraction first |
+| Both high | Working | Add harder test cases |
 
-**What NOT to borrow:**
-- NLG-specific metrics (signal clusters, summary quality heuristics) — wrong domain
-- Baseline persistence — save this for D5 if time allows
-- Capture system — save this for D5 if time allows
-- Peer generator — real documents, not synthetic
+## What Happens With the Real Test Data
 
-**Done when**: `npx tsx scripts/eval-extraction.ts` runs all labeled examples and prints a per-field accuracy report.
+Running the two JSONs from `tests/JSONs/` through this pipeline:
 
----
+**Easy invoice** (`easy invoice.json` — from `tests/JSONs/`):
+- `customerName`: "Pit.com" (from BILL TO section) — high confidence
+- `referenceNumber`: null (the text says "Invoice No" — the LLM correctly identifies this as a label, not a value)
+- `providerId`: null (no provider field in this invoice) — low confidence
+- `dateOfService`: "2026-05-17" — high confidence
+- `totalAmount`: 2039.46 — high confidence
+- → **flag_for_review**: missing referenceNumber, missing providerId
 
-### Deliverable 5: Regression Detection (Optional — if D1-D4 are solid)
+**Complex invoice** (`complex invoice.json` — from `tests/JSONs/`):
+- `customerName`: "Orsis Pte Ltd" — high confidence
+- `referenceNumber`: "INV38379" — high confidence
+- `providerId`: null (no provider field) — low confidence
+- `dateOfService`: "2021-09-30" — high confidence
+- `totalAmount`: 1890.69 — high confidence
+- → **flag_for_review**: missing providerId
 
-**Goal**: Persist eval results and detect regressions across runs.
+**Easy invoice** (generated via CraftMyPDF, template `27c77b235f2b4ee2`):
+- `customerName`: "Osiris Pte Ltd" — high confidence
+- `referenceNumber`: "INV-2026-04821" — high confidence
+- `providerId`: null — low confidence
+- `dateOfService`: "2026-04-28" — high confidence
+- `totalAmount`: 4900 — high confidence
+- → **flag_for_review**: missing providerId
 
-**What to build:**
-- `eval/baseline.ts`: Save/load baseline results to JSON files
-- `scripts/check-extraction-regression.ts`: Compare current vs. previous, flag drops
-- Optional: GitHub Action that runs eval on PR
+**Complex invoice** (generated via CraftMyPDF, template `a1577b235f240492`):
+- `customerName`: "Osiris Pte Ltd" — high confidence
+- `referenceNumber`: "INV-2026-04821" — high confidence
+- `providerId`: null — low confidence
+- `dateOfService`: "2026-04-28" — high confidence
+- `totalAmount`: 4900 — medium confidence (LLM computed from items, no explicit total row)
+- → **flag_for_review**: missing providerId
 
-**What to borrow from Steep Dashboard:**
-- The baseline persistence pattern (JSON files per model, git-committed)
-- The regression checker pattern (load two most recent, compare deltas, fail on threshold)
-- The `::warning::` GitHub annotation pattern
+**Horrible invoice** (generated via CraftMyPDF, template `f7377b235f252398`):
+- `customerName`: null — low confidence
+- `referenceNumber`: null — low confidence
+- `providerId`: null — low confidence
+- `dateOfService`: "2026-04-28" — high confidence
+- `totalAmount`: 4750 — high confidence
+- → **flag_for_review**: INCOMPLETE (3 null fields), LOW CONFIDENCE (3 fields)
 
-**Cut line**: If time is tight, D5 is the first to cut. D4's eval harness alone is sufficient to demonstrate quality thinking. D5 adds polish.
+All invoices get flagged because none have a `providerId` (healthcare NPI) — they're generic invoices, not healthcare referrals. Even the horrible template correctly extracts date and amount at high confidence despite its deeply nested structure.
 
-**Done when**: Running eval twice produces a diff showing which fields regressed.
+The pipeline handles all three CraftMyPDF templates:
+- **Easy** (`27c77b235f2b4ee2`) — `invoice_number`, `date`, `due_date`, `company_name`, `email`, `client`, `client_address`, items with `description`/`quantity`/`unit_price`/`total`, `gross_total`
+- **Complex** (`a1577b235f240492`) — `company_name`, `company_address`, `company_email`, `bill_to`, `bill_to_address`, `invoice_no`, `invoice_date`, `invoice_due_date`, `footer`, `balance`, `logo`, `currency`, items with `description`/`qty`/`unitprice`
+- **Horrible** (`f7377b235f252398`) — `invoice_number`, `date`, `currency`, `client` object, nested `items` with `project`/`project_manager`/`sub_total_amount`/`item_lines[]`, `gross_total`
 
----
+## Deliverables
+
+### D1: Ingestion Pipeline ✅ DONE
+- `src/lib/extraction.ts` — `extractFromPdf()` returns raw `GlmOcrResponse`
+- `src/lib/schemas.ts` — `GlmOcrResponseSchema` for response validation
+- Test scripts: `tests/scripts/test-glm-ocr.ts`, `tests/scripts/test-extraction.ts`
+
+### D2: LLM Routing ✅ DONE (MUL-26)
+- `src/lib/routing.ts` — `routeInvoice()` with `ExtractionAndRoutingSchema`
+- Model: `glm-5-turbo` via `@ai-sdk/openai-compatible`
+- API: `generateText` + `Output.object()` (current AI SDK v7 pattern)
+- Flat suffixed-confidence schema (matches GLM model output shape)
+- Deterministic routing: INCOMPLETE + LOW CONFIDENCE + SUSPICIOUS → `flag_for_review`
+- E2E test: `scripts/test-e2e.ts` (PDF → OCR → routing)
+- Routing test: `scripts/test-routing.ts` (OCR JSON → routing)
+- Verified on all 3 CraftMyPDF templates (easy, complex, horrible)
+
+### D3: Eval (MUL-25) — Plan in `Knowledge/eval.md`
+**Build `src/lib/eval/`**:
+- `types.ts` — `EvalExample`, `EvalResult`, `EvalFailure`, `FieldName`
+- `dataset.ts` — `GOLDEN_DATASET` with 6 examples (3 OCR JSON + 3 PDF)
+- `harness.ts` — `runEval()` — field accuracy + confidence accuracy + routing accuracy
+- `scripts/eval-routing.ts` — CLI runner with `--include-pdfs` and `--json` flags
+
+**Three metrics**: Field extraction accuracy, confidence calibration accuracy, routing decision accuracy.
+**Six test cases**: easy-original, complex-original, horrible-original, easy-craftmypdf, complex-craftmypdf, horrible-craftmypdf.
+
+**Done when**: `npx tsx scripts/eval-routing.ts` prints field accuracy + confidence accuracy + routing accuracy with failure details.
+
+**See `Knowledge/eval.md`** for full plan, ground truth, architecture, and implementation phases.
+
+### D4: Regression Detection (cut if time tight)
+Persist eval results to `eval/baselines/<timestamp>.json`, compare across runs. First to cut.
 
 ## What Impresses in an Interview
 
-Three things that separate "good candidate" from "this person has shipped things":
+1. **Per-field confidence.** The feature is "Confidence Scoring." You actually score confidence per field. Most candidates would return a single number.
+2. **LLM for extraction, code for routing.** You split concerns correctly. The LLM does what LLMs are good at (reading documents). The code does what code is good at (deterministic rules).
+3. **Two metrics, both meaningful.** Field accuracy tells you about extraction. Routing accuracy tells you about rules. You can diagnose and improve both independently.
+4. **Honest about non-determinism.** "SUSPICIOUS might jitter on edge cases. That's a judgment call." That's mature engineering, not hand-waving.
+5. **No regex.** You didn't build a brittle parser. You used the right tool for the job.
 
-**1. Skepticism about LLM confidence.** Don't just use the LLM's self-reported confidence — acknowledge it's miscalibrated, weight it lower than structural signals (completeness, validation), and build the eval harness to measure how much you can actually trust it.
+## Running the Full Pipeline
 
-**2. Threshold justification.** Don't just say "configurable threshold" — show the precision-recall curve from the eval harness and explain: "At 0.80, we auto-post 70% of referrals with 2% error rate. The business picks the operating point."
+```bash
+# Test routing on pre-existing OCR JSONs
+source .env.local; export GLM_API_KEY; npx tsx scripts/test-routing.ts
 
-**3. HIPAA awareness.** Even one sentence — "uploaded files are not persisted; Claude API calls are the only data boundary; eval dataset uses de-identified documents" — shows you've shipped in regulated environments.
+# End-to-end: PDF → GLM-OCR → LLM routing
+source .env.local; export GLM_API_KEY; npx tsx scripts/test-e2e.ts tests/PDFs/easy_invoice.pdf
+source .env.local; export GLM_API_KEY; npx tsx scripts/test-e2e.ts tests/PDFs/complex_invoice.pdf
+source .env.local; export GLM_API_KEY; npx tsx scripts/test-e2e.ts tests/PDFs/horrible_invoice.pdf
+```
 
----
-
-## What to Borrow From Steep Dashboard (Copy-Paste Ready)
-
-| Component | Steep Dashboard path | What to adapt |
-|-----------|---------------------|---------------|
-| Eval types | `src/lib/ai/eval/types.ts` | Replace NLG fields with extraction fields |
-| Harness | `src/lib/ai/eval/harness.ts` | Reuse `runEval()`, `aggregateMetrics()`, timeout pattern |
-| Metrics structure | `src/lib/ai/eval/metrics.ts` | Replace scorers with exact match + normalized match |
-| Dataset pattern | `src/lib/ai/eval/dataset.ts` | Same structure, different data |
-| Baseline persistence | `src/lib/ai/eval/baseline.ts` | Reuse almost entirely |
-| Eval CLI script | `scripts/eval-insights.ts` | Adapt argument parsing, replace pipeline scorers |
-| Regression checker | `scripts/check-eval-regression.ts` | Reuse almost entirely |
-| Skill file | `.claude/skills/eval/SKILL.md` | Adapt for extraction eval |
-
-The harness, baseline, and regression checker are **domain-agnostic infrastructure**. The scoring logic is the only thing that changes. That's the whole point of the pattern — the harness doesn't care whether you're scoring NLG quality or field extraction accuracy.
+Test files:
+- `tests/JSONs/` — Pre-existing OCR output JSONs (easy, complex)
+- `tests/PDFs/` — Generated PDFs (easy, complex, horrible)
+- `scripts/test-routing.ts` — Test routing on OCR JSONs
+- `scripts/test-e2e.ts` — Full pipeline: PDF → OCR → routing (takes PDF path as arg)
