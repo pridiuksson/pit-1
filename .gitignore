@@ -30,6 +30,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# eval
+.claude/skills/eval/cache/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts
