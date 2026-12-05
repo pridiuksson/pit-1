@@ -1,0 +1,14 @@
+{
+  "projectId": "T620xqWFNre1UVwf",
+  "name": "matmissionen_document_types",
+  "columns": [
+    { "name": "typeKey", "type": "string" },
+    { "name": "displayName", "type": "string" },
+    { "name": "matchHints", "type": "string" },
+    { "name": "schema_object", "type": "string" },
+    { "name": "prompt", "type": "string" },
+    { "name": "requiredFields_object", "type": "string" },
+    { "name": "validationRules_object", "type": "string" },
+    { "name": "enabled", "type": "boolean" }
+  ]
+}

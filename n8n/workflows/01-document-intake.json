@@ -1,0 +1,765 @@
+{
+  "name": "Matmissionen document intake (DeepSeek)",
+  "nodes": [
+    {
+      "id": "024b9e55-2690-45b7-8673-72d174a1ea40",
+      "name": "Upload invoice",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.8,
+      "position": [
+        0,
+        192
+      ],
+      "parameters": {
+        "formTitle": "Matmissionen invoice intake",
+        "formDescription": "Upload a transport invoice (PNG, JPG, or PDF). The workflow reads it, checks it, and flags anything it cannot trust.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Invoice file",
+              "fieldName": "data",
+              "fieldType": "file",
+              "multipleFiles": false,
+              "acceptFileTypes": "png,jpg,jpeg,pdf",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Document type",
+              "fieldName": "documentType",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "transport_invoice"
+                  },
+                  {
+                    "option": "energy_bill"
+                  }
+                ]
+              },
+              "defaultValue": "transport_invoice",
+              "requiredField": true
+            }
+          ]
+        },
+        "responseMode": "onReceived",
+        "options": {
+          "path": "matmissionen-intake",
+          "respondWithOptions": {
+            "values": {
+              "respondWith": "text",
+              "formSubmittedText": "Invoice received. Processing it now. Open the Matmissionen Data Tables to see the result and any flags."
+            }
+          }
+        }
+      },
+      "webhookId": "7ef9aa00-11da-414c-b6d5-fc3af2ef83d2"
+    },
+    {
+      "id": "477a61db-9d4b-4a0b-ae39-b8f1b13378ee",
+      "name": "Prepare file",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        192
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const crypto = require('crypto');\nconst item = $input.first();\nconst bin = item.binary.data;\nconst buffer = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst sourceHash = crypto.createHash('sha256').update(buffer).digest('hex');\nreturn [{\n  json: {\n    ...item.json,\n    sourceFile: bin.fileName || 'unknown',\n    mimeType: bin.mimeType || 'application/octet-stream',\n    fileSize: buffer.length,\n    sourceHash,\n    documentTypeHint: item.json.documentType || 'transport_invoice',\n  },\n  binary: { data: bin },\n}];"
+      }
+    },
+    {
+      "id": "481272b1-34fb-4c9b-86e0-2629a36b909a",
+      "name": "Get document type",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        192
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "2RYCzXgNBlaSoNC8"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "typeKey",
+              "condition": "eq",
+              "keyValue": "={{ $json.documentTypeHint }}"
+            }
+          ]
+        },
+        "returnAll": false,
+        "limit": 1
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "7fb96eda-520e-43ea-a642-97d4851dc9c7",
+      "name": "Prompt config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        192
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const meta = $('Prepare file').first().json;\nconst bin = $('Prepare file').first().binary;\nconst row = $input.first().json;\nconst ADDENDUM = '\n\nAdditional rules:\n- Company is the customer/ordering party (Kund / Avsändare / Från), not the delivery site. Do not use a delivery-site name (e.g. \"Örebro Stadsmission\") as company. Use the printed customer (e.g. \"Stockholms Stadsmission\"). Never invent or combine a city with Stadsmission/Matmissionen/Matcentralen; if no customer/sender is printed, set company null.\n- Ignore colored annotation labels (red \"Supplier A\"/\"Supplier B\"/\"Supplier C\") completely; they are not part of the document and must never populate company, issuer, bookedAt, reference, service, or any other field.';\nif (!row || !row.typeKey) {\n  return [{\n    json: {\n      ...meta,\n      configError: 'UNKNOWN_DOCUMENT_TYPE',\n      prompt: '',\n      schemaObject: null,\n      requiredFields: null,\n      validationRules: null,\n      documentType: meta.documentTypeHint || null,\n    },\n    binary: bin,\n  }];\n}\nreturn [{\n  json: {\n    ...meta,\n    prompt: String(row.prompt || '') + ADDENDUM,\n    schemaObject: row.schema_object,\n    requiredFields: row.requiredFields_object,\n    validationRules: row.validationRules_object,\n    documentType: row.typeKey,\n  },\n  binary: bin,\n}];"
+      }
+    },
+    {
+      "id": "13ef3b61-07a1-43ea-99be-7e85543a2b57",
+      "name": "Route by media type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        896,
+        176
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "outputKey": "image",
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $binary.data.mimeType }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "startsWith"
+                    },
+                    "rightValue": "image/"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "pdf",
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $binary.data.mimeType }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "application/pdf"
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "unsupported"
+        }
+      }
+    },
+    {
+      "id": "d12c5c85-e42b-4547-81a4-bde32f6d3379",
+      "name": "Image size",
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        0
+      ],
+      "parameters": {
+        "operation": "information",
+        "dataPropertyName": "data"
+      }
+    },
+    {
+      "id": "7bcab16a-3479-425f-8a6e-ddf76db57f05",
+      "name": "Upscale full",
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        0
+      ],
+      "parameters": {
+        "operation": "resize",
+        "dataPropertyName": "data",
+        "width": 200,
+        "height": 200,
+        "resizeOption": "percent",
+        "options": {
+          "destinationKey": "full",
+          "format": "png"
+        }
+      }
+    },
+    {
+      "id": "ac0dba14-8a3d-43e4-8746-f391ae063225",
+      "name": "Crop left columns",
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        0
+      ],
+      "parameters": {
+        "operation": "crop",
+        "dataPropertyName": "full",
+        "width": "={{ Math.round($json.size.width * 2 * 0.62) }}",
+        "height": "={{ $json.size.height * 2 }}",
+        "positionX": 0,
+        "positionY": 0,
+        "options": {
+          "destinationKey": "left",
+          "format": "png"
+        }
+      }
+    },
+    {
+      "id": "dd44a338-61b3-4bd8-8fbe-c92547b6b8f8",
+      "name": "Build vision request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1792,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const fullBuffer = await this.helpers.getBinaryDataBuffer(0, 'full');\nconst leftBuffer = await this.helpers.getBinaryDataBuffer(0, 'left');\nconst meta = $('Prompt config').first().json;\nconst prompt = String(meta.prompt || '') + '\\n\\nThe two images show the same document: the first is the full page, the second is a zoomed left-column crop. Use the crop to resolve small text.';\nconst body = {\n  model: 'deepseek-v4.1-flash-1017',\n  messages: [{\n    role: 'user',\n    content: [\n      { type: 'text', text: prompt },\n      { type: 'image_url', image_url: { url: 'data:image/png;base64,' + fullBuffer.toString('base64') } },\n      { type: 'image_url', image_url: { url: 'data:image/png;base64,' + leftBuffer.toString('base64') } },\n    ],\n  }],\n  response_format: { type: 'json_object' },\n  temperature: 0,\n  max_tokens: 8192,\n  chat_template_kwargs: { enable_thinking: false },\n};\nreturn [{ json: { ...meta, requestBody: body } }];"
+      }
+    },
+    {
+      "id": "dcebd4af-abe8-43ab-b2a0-a113e03774df",
+      "name": "Analyze with DeepSeek",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2016,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://chat-ai.academiccloud.de/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpTemplatedCustomAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.requestBody }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "notes": "One-time setup: create the Academic Cloud credential (Templated Custom Auth, header Authorization = Bearer {{academia_key}}) and select it here.",
+      "notesInFlow": true
+    },
+    {
+      "id": "c1f26d62-1f80-43b2-b8f2-3cc752ca7f2a",
+      "name": "Parse extraction",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "language": "javaScript",
+        "jsCode": "const raw =\n  ($json.choices && $json.choices[0] && $json.choices[0].message && $json.choices[0].message.content) ||\n  ($json.content && $json.content[0] && $json.content[0].text) ||\n  '';\nlet text = String(raw).trim();\ntext = text.replace(/^\\x60{3}(?:json)?\\s*/i, '').replace(/\\x60{3}\\s*$/, '').trim();\nconst start = text.indexOf('{');\nconst end = text.lastIndexOf('}');\nif (start !== -1 && end > start) text = text.slice(start, end + 1);\nconst meta = $('Prompt config').first().json;\nlet extraction = null;\nlet parseError = null;\nif (!text) {\n  parseError = 'The vision model returned an empty message. Raw response: ' + JSON.stringify($json).slice(0, 1000);\n} else {\n  try { extraction = JSON.parse(text); } catch (e) { parseError = String(e.message || e); }\n}\nreturn { json: { meta, extraction, parseError, rawText: text || JSON.stringify($json).slice(0, 1000) } };"
+      }
+    },
+    {
+      "id": "36591f3d-7ad9-4c71-8d22-bb06fefa5dc1",
+      "name": "Analyze PDF",
+      "type": "@n8n/n8n-nodes-langchain.anthropic",
+      "typeVersion": 1,
+      "position": [
+        2016,
+        576
+      ],
+      "parameters": {
+        "resource": "document",
+        "operation": "analyze",
+        "inputType": "binary",
+        "binaryPropertyName": "data",
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "claude-sonnet-5",
+          "cachedResultName": "Claude Sonnet 5"
+        },
+        "text": "={{ $json.prompt }}",
+        "simplify": true,
+        "options": {
+          "maxTokens": 8192
+        }
+      }
+    },
+    {
+      "id": "42d3dc01-e5ea-46b2-a973-56b341efc213",
+      "name": "Validate and build rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        192
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const input = $input.first().json;\nconst meta = input.meta || {};\nconst extraction = input.extraction || {};\nconst parseError = input.parseError || null;\n\nconst num = (v) => {\n  if (typeof v === 'number' && isFinite(v)) return v;\n  if (typeof v === 'string' && v.trim() !== '') {\n    const n = Number(v.replace(/\\s/g, '').replace(',', '.'));\n    if (isFinite(n)) return n;\n  }\n  return null;\n};\nconst numOrNull = (v) => { const n = num(v); return n === null ? null : n; };\nconst normCity = (v) => {\n  if (!v) return null;\n  let s = String(v).split('/')[0].trim();\n  s = s.replace(/\\s+(Stadsmission|Matmissionen|Matcentralen).*$/i, '').trim();\n  return s || null;\n};\nconst normDate = (v) => {\n  if (!v) return null;\n  const s = String(v).trim();\n  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) return s;\n  if (/^\\d{6}$/.test(s)) return '20' + s.slice(0, 2) + '-' + s.slice(2, 4) + '-' + s.slice(4, 6);\n  return null;\n};\nconst fromRef = (ref) => {\n  if (!ref) return null;\n  const m = String(ref).match(/Mm\\s+([^\\s,]+)/i);\n  return m ? normCity(m[1]) : null;\n};\nconst cityNoise = new Set(['MATCENTRALEN', 'MATMISSIONEN', 'MATMISSION', 'LOM', 'AB', 'STADSMISSION', 'SVERIGE', 'SUPPLIER', 'HAULER', 'TRANSPORT', 'LOGISTIK', 'KUND', 'AVSANDARE', 'MOTTAGARE', 'FRAN', 'TILL', 'OCH']);\nconst cityFromEvidence = (ev) => {\n  if (!ev || !ev.fromTo) return null;\n  const parts = String(ev.fromTo).split('/');\n  if (parts.length < 2) return null;\n  const tokens = parts[0].toUpperCase().replace(/[^A-ZÅÄÖ0-9 -]/g, ' ').split(/\\s+/).filter(Boolean);\n  const candidates = tokens.filter(t => !cityNoise.has(t) && t.length >= 4 && !/^\\d+$/.test(t));\n  return candidates.length ? candidates[candidates.length - 1] : null;\n};\nconst titleCity = (c) => c ? c.charAt(0).toUpperCase() + c.slice(1).toLowerCase() : null;\nconst daysBetween = (a, b) => Math.abs((new Date(a).getTime() - new Date(b).getTime()) / 86400000);\nconst flag = (arr, code, severity, field, message, evidence) => {\n  arr.push({ code, severity, field: field || null, message, evidence: evidence || null });\n};\n\nconst sourceHash = meta.sourceHash || 'unknown';\nconst documentId = sourceHash.slice(0, 16);\nconst invoiceNumber = extraction.invoiceNumber || null;\nconst issuer = extraction.issuer || null;\nconst invoiceKey = (issuer || 'unknown') + '|' + (invoiceNumber || sourceHash);\nconst documentType = meta.documentType || 'transport_invoice';\nconst documentConfidence = numOrNull(extraction.documentConfidence);\n\nif (parseError) {\n  const flags = [];\n  flag(flags, 'EXTRACTION_PARSE_FAILED', 'error', 'document',\n    'Could not parse the extraction for ' + (meta.sourceFile || 'the document') + '. The model returned text that is not valid JSON.',\n    String(input.rawText || '').slice(0, 500));\n  return [{ json: {\n    documentRow: {\n      documentId, documentType, sourceFile: meta.sourceFile || null, sourceHash, invoiceKey,\n      batchId: meta.batchId || null, issuer: null, invoiceNumber: null, invoiceDate: null, currency: null,\n      printedTotalExVat: null, printedTotalIncVat: null, shipmentCount: 0, totalPallets: null,\n      totalHaulingWeightKg: null, confidence: 0, status: 'failed',\n      flags_object: JSON.stringify(flags),\n      rawExtraction_object: JSON.stringify({ parseError, rawText: input.rawText || '' }),\n    },\n    shipmentRows: [],\n  } }];\n}\n\nconst docFlags = [];\nif (!invoiceNumber) flag(docFlags, 'INVOICE_NUMBER_MISSING', 'error', 'invoiceNumber',\n  'The invoice number is missing from ' + (meta.sourceFile || 'the document') + '.', null);\nif (!extraction.invoiceDate) flag(docFlags, 'INVOICE_DATE_MISSING', 'warning', 'invoiceDate',\n  'Invoice ' + (invoiceNumber || meta.sourceFile || '') + ' has no invoice date printed.', null);\nif (!issuer) flag(docFlags, 'ISSUER_NOT_FOUND', 'warning', 'issuer',\n  'Invoice ' + (invoiceNumber || meta.sourceFile || '') + ': the issuer/carrier is not printed, so Booked at cannot be filled.', null);\nif (extraction.printedTotalExVat == null && extraction.printedTotalIncVat == null) flag(docFlags, 'INVOICE_TOTAL_MISSING', 'warning', 'printedTotalExVat',\n  'Invoice ' + (invoiceNumber || meta.sourceFile || '') + ' has no invoice-level total printed.', null);\n\nconst rawShipments = Array.isArray(extraction.shipments) ? extraction.shipments : [];\nconst shipmentRows = rawShipments.map((s, idx) => {\n  const sFlags = [];\n  const shipmentId = s.shipmentId || null;\n  const shipmentDate = normDate(s.shipmentDate);\n  let fromCity = normCity(s.fromCity) || fromRef(s.reference);\n  const toCity = normCity(s.toCity);\n  const evidenceCity = cityFromEvidence(s.evidence);\n  if (evidenceCity && fromCity && String(normCity(fromCity)).toUpperCase() !== evidenceCity) {\n    const candidate = titleCity(evidenceCity);\n    flag(sFlags, 'FROM_CITY_CORRECTED_FROM_EVIDENCE', 'warning', 'fromCity',\n      'Shipment ' + (idx + 1) + ': extracted origin \"' + fromCity + '\" contradicts the printed evidence \"' + s.evidence.fromTo + '\"; using \"' + candidate + '\".', s.evidence.fromTo);\n    fromCity = candidate;\n  }\n  const company = s.company || null;\n  const bookedAt = s.bookedAt || null;\n  const haulageContractor = s.haulageContractor || null;\n  const pallets = numOrNull(s.pallets);\n  const grossWeightKg = numOrNull(s.grossWeightKg);\n  const haulingWeightKg = numOrNull(s.haulingWeightKg);\n  const printedTotal = numOrNull(s.printedTotal);\n  const priceBasis = s.priceBasis || 'unknown';\n  let priceExVat = numOrNull(s.priceExVat);\n  let priceIncVat = numOrNull(s.priceIncVat);\n  let vatRate = numOrNull(s.vatRate);\n  if (vatRate !== null && vatRate > 1) vatRate = vatRate / 100;\n  if (priceExVat === null && priceBasis === 'unknown' && printedTotal !== null) priceExVat = printedTotal;\n  if (priceExVat === null && priceBasis === 'ex_vat' && printedTotal !== null) priceExVat = printedTotal;\n  if (priceIncVat === null && priceExVat !== null && vatRate !== null) priceIncVat = Math.round(priceExVat * (1 + vatRate) * 100) / 100;\n  const pricePerPalletExVat = (priceExVat !== null && pallets) ? Math.round((priceExVat / pallets) * 100) / 100 : null;\n  const pricePerKgExVat = (priceExVat !== null && haulingWeightKg) ? Math.round((priceExVat / haulingWeightKg) * 10000) / 10000 : null;\n  const shipmentKey = invoiceKey + '|' + (shipmentId || [shipmentDate, fromCity, toCity, pallets, haulingWeightKg, printedTotal].join('|'));\n\n  if (!shipmentDate) flag(sFlags, 'DATE_MISSING', 'warning', 'shipmentDate', 'Shipment ' + (idx + 1) + ' has no shipment date.', null);\n  if (!company) flag(sFlags, 'COMPANY_MISSING', 'warning', 'company', 'Shipment ' + (idx + 1) + ' has no sender/company.', null);\n  if (!fromCity) flag(sFlags, 'CITY_MISSING', 'warning', 'fromCity', 'Shipment ' + (idx + 1) + ' (' + (toCity || 'unknown destination') + ') has no origin city; it is not guessed.', null);\n  if (!toCity) flag(sFlags, 'CITY_MISSING', 'warning', 'toCity', 'Shipment ' + (idx + 1) + ' has no destination city.', null);\n  if (!pallets) flag(sFlags, 'PALLETS_MISSING', 'error', 'pallets', 'Shipment ' + (idx + 1) + ' has no pallet count.', null);\n  if (pallets !== null && pallets <= 0) flag(sFlags, 'ZERO_OR_NEGATIVE', 'error', 'pallets', 'Shipment ' + (idx + 1) + ' has a non-positive pallet count.', null);\n  if (haulingWeightKg === null && grossWeightKg === null) flag(sFlags, 'WEIGHT_MISSING', 'warning', 'haulingWeightKg', 'Shipment ' + (idx + 1) + ' has no weight, so cost per kg cannot be calculated.', null);\n  if (priceExVat === null) flag(sFlags, 'PRICE_MISSING', 'error', 'priceExVat', 'Shipment ' + (idx + 1) + ' has no usable price.', null);\n  if (priceBasis === 'ambiguous') flag(sFlags, 'VAT_AMBIGUOUS', 'warning', 'priceExVat', 'Shipment ' + (idx + 1) + ': VAT is shown but the printed total equals the price. It is not clear whether the price includes VAT.', null);\n  if (priceBasis === 'unknown') flag(sFlags, 'VAT_MISSING', 'warning', 'priceExVat', 'Shipment ' + (idx + 1) + ': no VAT information is printed; price including VAT cannot be derived.', null);\n  if (!bookedAt) flag(sFlags, 'BOOKED_AT_MISSING', 'warning', 'bookedAt', 'Shipment ' + (idx + 1) + ': no carrier/issuer is printed for Booked at.', null);\n  if (!haulageContractor) flag(sFlags, 'HAULIER_MISSING', 'warning', 'haulageContractor', 'Shipment ' + (idx + 1) + ': no haulage contractor is printed.', null);\n  if (printedTotal === null) flag(sFlags, 'SHIPMENT_TOTAL_MISSING', 'error', 'printedTotal', 'Shipment ' + (idx + 1) + ': the shipment total is not printed and could not be derived from printed line amounts.', null);\n  if (pricePerKgExVat !== null && (pricePerKgExVat > 10 || pricePerKgExVat < 0.1)) flag(sFlags, 'ODD_VALUE', 'warning', 'pricePerKgExVat', 'Shipment ' + (idx + 1) + ': price per kg is ' + pricePerKgExVat + ' SEK, outside the expected range.', null);\n  if (pricePerPalletExVat !== null && (pricePerPalletExVat > 5000 || pricePerPalletExVat < 50)) flag(sFlags, 'ODD_VALUE', 'warning', 'pricePerPalletExVat', 'Shipment ' + (idx + 1) + ': price per pallet is ' + pricePerPalletExVat + ' SEK, outside the expected range.', null);\n  if (company && String(company).toLowerCase().indexOf('matcentralen') !== -1) flag(sFlags, 'CUSTOMER_MISMATCH', 'warning', 'company', 'Shipment ' + (idx + 1) + ' uses Matcentralen, not Matmissionen. Confirm it belongs to this invoice.', null);\n\n  return {\n    documentId, shipmentKey, shipmentId, shipmentDate, company, fromCity, toCity, bookedAt, haulageContractor,\n    pallets, grossWeightKg, haulingWeightKg, priceExVat, priceIncVat, vatRate, pricePerPalletExVat, pricePerKgExVat,\n    reference: s.reference || null, service: s.service || null, temperature: s.temperature || null,\n    volumeM3: numOrNull(s.volumeM3), co2Kg: numOrNull(s.co2Kg), confidence: numOrNull(s.confidence) || 0,\n    status: sFlags.some(f => f.severity === 'error') ? 'needs_review' : 'accepted',\n    flags: sFlags,\n  };\n});\n\nconst dates = shipmentRows.map(s => s.shipmentDate).filter(Boolean).sort();\nconst medianDate = dates.length ? dates[Math.floor(dates.length / 2)] : null;\nif (medianDate) {\n  for (const s of shipmentRows) {\n    if (s.shipmentDate && daysBetween(s.shipmentDate, medianDate) > 90) {\n      flag(s.flags, 'DATE_CLUSTER_OUTLIER', 'warning', 'shipmentDate',\n        'Shipment ' + (s.shipmentId || 'row') + ' is dated ' + s.shipmentDate + ', more than 90 days from the other shipments on this invoice.', null);\n      if (s.status === 'accepted') s.status = 'needs_review';\n    }\n  }\n}\n\nconst allFlags = docFlags.concat(...shipmentRows.map(s => s.flags.map(f => ({ ...f, shipmentId: s.shipmentId }))));\nconst hasError = allFlags.some(f => f.severity === 'error');\nconst hasAmbiguousVat = allFlags.some(f => f.code === 'VAT_AMBIGUOUS');\nconst lowConfidence = documentConfidence !== null && documentConfidence < 0.7;\nconst status = (hasError || hasAmbiguousVat || lowConfidence) ? 'needs_review' : 'accepted';\nconst totalPallets = shipmentRows.reduce((sum, s) => sum + (s.pallets || 0), 0);\nconst totalHaulingWeightKg = shipmentRows.reduce((sum, s) => sum + (s.haulingWeightKg || 0), 0);\n\nconst documentRow = {\n  documentId, documentType, sourceFile: meta.sourceFile || null, sourceHash, invoiceKey,\n  batchId: meta.batchId || null, issuer, invoiceNumber, invoiceDate: normDate(extraction.invoiceDate),\n  currency: extraction.currency || null,\n  printedTotalExVat: numOrNull(extraction.printedTotalExVat),\n  printedTotalIncVat: numOrNull(extraction.printedTotalIncVat),\n  shipmentCount: shipmentRows.length, totalPallets, totalHaulingWeightKg,\n  confidence: documentConfidence, status,\n  flags_object: JSON.stringify(allFlags),\n  rawExtraction_object: JSON.stringify(extraction),\n};\n\nreturn [{ json: { documentRow, shipmentRows: shipmentRows.map(s => ({\n  documentId: s.documentId, shipmentKey: s.shipmentKey, shipmentId: s.shipmentId, shipmentDate: s.shipmentDate,\n  company: s.company, fromCity: s.fromCity, toCity: s.toCity, bookedAt: s.bookedAt, haulageContractor: s.haulageContractor,\n  pallets: s.pallets, grossWeightKg: s.grossWeightKg, haulingWeightKg: s.haulingWeightKg, priceExVat: s.priceExVat,\n  priceIncVat: s.priceIncVat, vatRate: s.vatRate, pricePerPalletExVat: s.pricePerPalletExVat, pricePerKgExVat: s.pricePerKgExVat,\n  reference: s.reference, service: s.service, temperature: s.temperature, volumeM3: s.volumeM3, co2Kg: s.co2Kg,\n  confidence: s.confidence, status: s.status, flags_object: JSON.stringify(s.flags),\n})) } }];"
+      }
+    },
+    {
+      "id": "84354a29-a3ac-4778-9ce2-a06231815898",
+      "name": "Get existing document",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1344,
+        192
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "HJDH1Frpj235Z3IH"
+        },
+        "matchType": "anyCondition",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "sourceHash",
+              "condition": "eq",
+              "keyValue": "={{ $json.documentRow.sourceHash }}"
+            },
+            {
+              "keyName": "invoiceKey",
+              "condition": "eq",
+              "keyValue": "={{ $json.documentRow.invoiceKey }}"
+            }
+          ]
+        },
+        "returnAll": false,
+        "limit": 1
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "62a9c3a1-113b-49b5-92d6-74de127870c8",
+      "name": "Is duplicate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1568,
+        192
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.id ? \"yes\" : \"\" }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "5d687886-e365-48d6-95a9-5a78ac882c90",
+      "name": "Build duplicate row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1792,
+        192
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const doc = $('Validate and build rows').first().json.documentRow;\nconst flags = JSON.parse(doc.flags_object || '[]');\nflags.push({ code: 'DUPLICATE_DOCUMENT', severity: 'error', field: 'document',\n  message: 'Duplicate invoice: this file or invoice number has already been processed. It was not added to the statistics again.',\n  evidence: doc.invoiceNumber || doc.sourceFile || null });\nreturn [{ json: {\n  ...doc,\n  documentId: doc.documentId + '-dup-' + Date.now(),\n  status: 'duplicate',\n  flags_object: JSON.stringify(flags),\n} }];"
+      }
+    },
+    {
+      "id": "2b8706d3-0830-4c8c-b088-4671f4219b04",
+      "name": "Insert duplicate",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2016,
+        192
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "HJDH1Frpj235Z3IH"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "schema": []
+        }
+      }
+    },
+    {
+      "id": "d15ae38f-cd9b-427e-aee5-3322744912de",
+      "name": "Flatten document",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1792,
+        384
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const doc = $('Validate and build rows').first().json.documentRow;\nreturn [{ json: doc }];"
+      }
+    },
+    {
+      "id": "293f4573-c8ce-4f28-835b-f07a545d00c2",
+      "name": "Insert document",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2016,
+        384
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "HJDH1Frpj235Z3IH"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "schema": []
+        }
+      }
+    },
+    {
+      "id": "162cb683-4fd8-4de9-860d-9c5c087974b1",
+      "name": "Flatten shipments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        384
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const rows = $('Validate and build rows').first().json.shipmentRows || [];\nreturn rows.map(row => ({ json: row }));"
+      }
+    },
+    {
+      "id": "5597be22-7713-4655-8e3d-fced4258ed29",
+      "name": "Insert shipments",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2464,
+        384
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "RCNYmk0aPPU0gNJj"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "schema": []
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Upload invoice": {
+      "main": [
+        [
+          {
+            "node": "Prepare file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare file": {
+      "main": [
+        [
+          {
+            "node": "Get document type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get document type": {
+      "main": [
+        [
+          {
+            "node": "Prompt config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prompt config": {
+      "main": [
+        [
+          {
+            "node": "Route by media type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by media type": {
+      "main": [
+        [
+          {
+            "node": "Image size",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Validate and build rows",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Analyze PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Image size": {
+      "main": [
+        [
+          {
+            "node": "Upscale full",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upscale full": {
+      "main": [
+        [
+          {
+            "node": "Crop left columns",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Crop left columns": {
+      "main": [
+        [
+          {
+            "node": "Build vision request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build vision request": {
+      "main": [
+        [
+          {
+            "node": "Analyze with DeepSeek",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze with DeepSeek": {
+      "main": [
+        [
+          {
+            "node": "Parse extraction",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze PDF": {
+      "main": [
+        [
+          {
+            "node": "Parse extraction",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate and build rows": {
+      "main": [
+        [
+          {
+            "node": "Get existing document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get existing document": {
+      "main": [
+        [
+          {
+            "node": "Is duplicate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is duplicate?": {
+      "main": [
+        [
+          {
+            "node": "Build duplicate row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Flatten document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build duplicate row": {
+      "main": [
+        [
+          {
+            "node": "Insert duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flatten document": {
+      "main": [
+        [
+          {
+            "node": "Insert document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert document": {
+      "main": [
+        [
+          {
+            "node": "Flatten shipments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flatten shipments": {
+      "main": [
+        [
+          {
+            "node": "Insert shipments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true
+  },
+  "pinData": {},
+  "meta": {
+    "workflowId": "8SCOM4HC8ACS3PP8",
+    "instance": "https://matmissionen.app.n8n.cloud",
+    "exportedAt": "2026-12-05",
+    "source": "n8n MCP get_workflow_details"
+  }
+}

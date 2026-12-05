@@ -1,0 +1,31 @@
+{
+  "projectId": "T620xqWFNre1UVwf",
+  "name": "matmissionen_shipments",
+  "columns": [
+    { "name": "documentId", "type": "string" },
+    { "name": "shipmentKey", "type": "string" },
+    { "name": "shipmentId", "type": "string" },
+    { "name": "shipmentDate", "type": "date" },
+    { "name": "company", "type": "string" },
+    { "name": "fromCity", "type": "string" },
+    { "name": "toCity", "type": "string" },
+    { "name": "bookedAt", "type": "string" },
+    { "name": "haulageContractor", "type": "string" },
+    { "name": "pallets", "type": "number" },
+    { "name": "grossWeightKg", "type": "number" },
+    { "name": "haulingWeightKg", "type": "number" },
+    { "name": "priceExVat", "type": "number" },
+    { "name": "priceIncVat", "type": "number" },
+    { "name": "vatRate", "type": "number" },
+    { "name": "pricePerPalletExVat", "type": "number" },
+    { "name": "pricePerKgExVat", "type": "number" },
+    { "name": "reference", "type": "string" },
+    { "name": "service", "type": "string" },
+    { "name": "temperature", "type": "string" },
+    { "name": "volumeM3", "type": "number" },
+    { "name": "co2Kg", "type": "number" },
+    { "name": "confidence", "type": "number" },
+    { "name": "status", "type": "string" },
+    { "name": "flags_object", "type": "string" }
+  ]
+}
