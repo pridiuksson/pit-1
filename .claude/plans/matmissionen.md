@@ -52,10 +52,10 @@
 
 | Resource | ID / URL | Status |
 |---|---|---|
-| **Intake Form** | `https://matmissionen.app.n8n.cloud/form/matmissionen-intake` | **Published** (`01-document-intake`, ID `3sstoZjxxcwwhTYR`, 24 nodes) |
-| **Stats Dashboard** | `https://matmissionen.app.n8n.cloud/webhook/matmissionen/stats` | **Published** (`02-stats-dashboard`, ID `84ZvBDO8AZDMGQCz`, 8 nodes) |
-| **Dashboard JSON** | `https://matmissionen.app.n8n.cloud/webhook/matmissionen/stats?format=json` | **Live** |
-| **Dashboard CSV** | `https://matmissionen.app.n8n.cloud/webhook/matmissionen/stats?format=csv` | **Live** (16 columns) |
+| **Single Entry Point (Dashboard + Upload Modal)** | `https://matmissionen.app.n8n.cloud/webhook/matmissionen/stats` | **Published** (`02-stats-dashboard`, ID `84ZvBDO8AZDMGQCz`, 8 nodes) |
+| **Underlying Intake Endpoint** | `https://matmissionen.app.n8n.cloud/form/matmissionen-intake` | **Published** (`01-document-intake`, ID `3sstoZjxxcwwhTYR`, 24 nodes; invoked by dashboard modal) |
+| **Dashboard JSON API** | `https://matmissionen.app.n8n.cloud/webhook/matmissionen/stats?format=json` | **Live** (machine-readable aggregate metrics, quality & flags) |
+| **Dashboard CSV Export** | `https://matmissionen.app.n8n.cloud/webhook/matmissionen/stats?format=csv` | **Live** (16-column Excel spreadsheet export) |
 | **`matmissionen_documents`** | `HJDH1Frpj235Z3IH` | **Live** (acceptance state: 3 transport + 1 duplicate + 1 energy) |
 | **`matmissionen_shipments`** | `RCNYmk0aPPU0gNJj` | **Live** (acceptance state: 10 canonical transport shipments) |
 | **`matmissionen_document_types`** | `2RYCzXgNBlaSoNC8` | **Live** (`transport_invoice` + `energy_bill`) |
@@ -320,19 +320,18 @@ n8n/
 
 ## 10. Demo script (happy path, ~5 minutes)
 
-Open these tabs beforehand:
-- Form: `https://matmissionen.app.n8n.cloud/form/matmissionen-intake`
-- Dashboard: `https://matmissionen.app.n8n.cloud/webhook/matmissionen/stats`
-- n8n Data Tables (`matmissionen_documents`, `matmissionen_shipments`, `matmissionen_document_types`)
+Open one primary tab:
+- **App Entry Point:** `https://matmissionen.app.n8n.cloud/webhook/matmissionen/stats`
+- *(Optional behind-the-scenes tab for step 7: n8n Data Tables `matmissionen_documents`, `matmissionen_shipments`, `matmissionen_document_types`)*
 
-Two modes: **Zero-risk tour** (use the clean pre-loaded data + optionally submit a duplicate live) or **Full live upload** (clear `documents` and `shipments` first, keep `document_types`, then upload Invoices 1–3).
+Two modes: **Zero-risk tour** (use the clean pre-loaded data + optionally submit a duplicate live via the popup modal) or **Full live upload** (clear `documents` and `shipments` first, keep `document_types`, then upload Invoices 1–3 right from the dashboard).
 
-1. **One layout end-to-end (60s):** Upload `Invoice example 1.png` (`transport_invoice`). Open `matmissionen_shipments` and read two plain-English flags: *"Shipment 1 (Örebro) has no origin city; it is not guessed"* (`CITY_MISSING`) and *"Shipment 2: pallet line is billed in unit Kg with no weight printed; price is for pallets, not kg"* (`UNIT_MISMATCH`).
-2. **Three layouts normalized + real errors caught (60s):** Show Invoices 2 and 3. Highlight Invoice 2 row 4's cut-off total (`SHIPMENT_TOTAL_MISSING` instead of guessing), row 1's 7-month date outlier (`2026-03-06`, `DATE_CLUSTER_OUTLIER`), and Invoice 3's `VAT_MISMATCH` (`TOTAL == Pris` even though `25%` VAT is printed).
-3. **Duplicate safety (30s):** Re-upload `Invoice example 3.png`. Show the `status = duplicate` audit row in `matmissionen_documents`, `0` new rows in `matmissionen_shipments`, and unchanged totals.
-4. **Live dashboard & spreadsheet export (60s):** Show `https://matmissionen.app.n8n.cloud/webhook/matmissionen/stats` (**3** docs, **10** shipments, **25** pallets, **14,660 kg**, **25,493.60 SEK ex VAT / 31,867.01 inc VAT**, **1,108.42 SEK/pallet** across 9/10 rows, **1.6878 SEK/kg** across 7/10 rows). Open `?format=json` and `?format=csv`.
-5. **Supplier quality & insights (45s):** Read the live deterministic insights (e.g. *"Supplier A: 2 of 3 shipments have no weight; cost per kg covers 1 of 3"*, *"Invoice 100248696: 1 of 4 shipments has no total"*, *"4 of 10 shipments have ambiguous VAT"*, and weekly cost-over-time trend).
-6. **Extensibility without starting over (30s):** Show `energy_bill` in `matmissionen_document_types` and the separate **Energy** card on the dashboard (`EB-2026-0910`: 1 doc, 3,500 kWh, 4,200 SEK ex VAT / 5,250 SEK inc VAT) — untouched transport `/pallet` and `/kg` metrics.
+1. **One layout end-to-end (60s):** Click **`+ Upload Document`** on the dashboard, choose `Invoice example 1.png` (`transport_invoice`), and click **Upload & Analyze**. The popup submits, polls in the background, and refreshes the dashboard automatically. Read two plain-English flags under **Flags by Document**: *"Shipment 1 (Örebro) has no origin city; it is not guessed"* (`CITY_MISSING`) and *"Shipment 2: pallet line is billed in unit Kg with no weight printed; price is for pallets, not kg"* (`UNIT_MISMATCH`).
+2. **Three layouts normalized + real errors caught (60s):** Upload or show Invoices 2 and 3. Highlight Invoice 2 row 4's cut-off total (`SHIPMENT_TOTAL_MISSING` instead of guessing), row 1's 7-month date outlier (`2026-03-06`, `DATE_CLUSTER_OUTLIER`), and Invoice 3's `VAT_MISMATCH` (`TOTAL == Pris` even though `25%` VAT is printed).
+3. **Duplicate safety (30s):** Click **`+ Upload Document`** and re-upload `Invoice example 3.png`. The modal reports duplicate detection and reloads: `duplicate` count increments in the sublabel while shipments stay at `10` and totals stay unchanged.
+4. **Live dashboard & spreadsheet export (60s):** Walk the KPI cards (**3** docs, **10** shipments, **25** pallets, **14,660 kg**, **25,493.60 SEK ex VAT / 31,867.01 inc VAT**, **1,108.42 SEK/pallet** across 9/10 rows, **1.6878 SEK/kg** across 7/10 rows). Show **Download CSV** (opens a 16-column Excel-ready spreadsheet) and **JSON API** (structured metrics/flags feed for automation).
+5. **Supplier quality & insights (45s):** Read **Key Insights** and **Supplier Quality**: *"Supplier A: 2 of 3 shipments have no weight; cost per kg covers 1 of 3"*, *"Invoice 100248696: 1 of 4 shipments has no total"*, *"4 of 10 shipments have ambiguous VAT"*, and the weekly cost-over-time trend.
+6. **Extensibility without starting over (30s):** Point to the separate **Energy Bills (Separate Document Type)** panel (`EB-2026-0910`: 1 doc, 3,500 kWh, 4,200 SEK ex VAT / 5,250 SEK inc VAT) — transport `/pallet` and `/kg` metrics are completely isolated.
 7. **Human-in-the-loop correction (30s):** Edit one missing value directly in `matmissionen_shipments` and refresh the dashboard to watch coverage and ratios update live.
 
 ---

@@ -905,9 +905,12 @@ var csv = csvLines.join('\\n');
 // ---------------------------------------------------------------------------
 // HTML Dashboard Output (self-contained HTML5 + inline CSS)
 // ---------------------------------------------------------------------------
+var statsBaseUrl = 'https://matmissionen.app.n8n.cloud/webhook/matmissionen/stats';
 var batchQuery = batchId ? ('&batchId=' + encodeURIComponent(batchId)) : '';
 var jsonUrl = '?format=json' + batchQuery;
 var csvUrl = '?format=csv' + batchQuery;
+var intakeUrl = 'https://matmissionen.app.n8n.cloud/form/matmissionen-intake';
+var initialDocTotal = nonDupDocs.length + duplicateDocuments;
 
 function renderKpiCard(label, value, sub) {
   return '<div class="card"><div class="card-label">' + escHtml(label) + '</div>' +
@@ -1067,15 +1070,105 @@ if (energy.documents > 0) {
 var emptyBanner = '';
 if (activeDocs.length === 0 && activeTransportShipments.length === 0) {
   emptyBanner = '<div class="empty-state"><h3>No active documents yet</h3>' +
-    '<p>Upload a transport invoice through the Matmissionen intake form to populate this dashboard.' +
+    '<p>Upload a transport invoice or energy bill right from this dashboard to extract fields, run trust checks, and populate KPIs.' +
     (duplicateDocuments > 0 || failedDocuments > 0 ? (' (Skipped: ' + duplicateDocuments + ' duplicate, ' + failedDocuments + ' failed.)') : '') +
-    '</p></div>';
+    '</p><p><button type="button" class="btn btn-primary" data-open-upload="1">+ Upload Document</button></p></div>';
 }
 
 var docSub = activeTransportShipments.length + ' shipments';
 if (duplicateDocuments > 0 || failedDocuments > 0) {
   docSub += ' · ' + duplicateDocuments + ' dup, ' + failedDocuments + ' failed excluded';
 }
+
+function safeJsonForScript(v) {
+  return JSON.stringify(v).replace(/</g, '\\\\u003c');
+}
+
+var modalScript = '<script>(function(){' +
+  'var INTAKE_URL=' + safeJsonForScript(intakeUrl) + ';' +
+  'var STATS_URL=' + safeJsonForScript(statsBaseUrl) + ';' +
+  'var JSON_URL=' + safeJsonForScript(statsBaseUrl + '?format=json') + ';' +
+  'var BASE_TOTAL=' + String(initialDocTotal) + ';' +
+  'var BASE_DUPS=' + String(duplicateDocuments) + ';' +
+  'var BASE_FAILED=' + String(failedDocuments) + ';' +
+  'var modal=document.getElementById("upload-modal");' +
+  'var form=document.getElementById("upload-form");' +
+  'var fileInput=document.getElementById("upload-file");' +
+  'var fileLabel=document.getElementById("upload-file-name");' +
+  'var typeSelect=document.getElementById("upload-type");' +
+  'var submitBtn=document.getElementById("upload-submit");' +
+  'var statusEl=document.getElementById("upload-status");' +
+  'var refreshEl=document.getElementById("upload-refresh");' +
+  'var busy=false;var pollTimer=null;' +
+  'function setStatus(msg,cls){statusEl.className="modal-status"+(cls?" "+cls:"");statusEl.textContent=msg;statusEl.hidden=!msg;}' +
+  'function openModal(){modal.hidden=false;setStatus("","");if(refreshEl)refreshEl.hidden=true;if(fileInput)fileInput.focus();}' +
+  'function closeModal(){if(busy)return;modal.hidden=true;if(pollTimer){clearTimeout(pollTimer);pollTimer=null;}}' +
+  'document.addEventListener("click",function(e){' +
+    'var t=e.target;' +
+    'if(!t)return;' +
+    'if(t.getAttribute&&t.getAttribute("data-open-upload")==="1"){openModal();return;}' +
+    'if(t.id==="upload-close"||t.id==="upload-cancel"||t===modal){closeModal();}' +
+  '});' +
+  'document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!modal.hidden)closeModal();});' +
+  'if(fileInput){fileInput.addEventListener("change",function(){' +
+    'var f=fileInput.files&&fileInput.files[0];' +
+    'if(fileLabel)fileLabel.textContent=f?(f.name+" ("+Math.max(1,Math.round(f.size/1024))+" KB)"):"Choose a carrier invoice or energy bill";' +
+  '});}' +
+  'function detectFields(){' +
+    'return fetch(INTAKE_URL).then(function(r){return r.ok?r.text():"";}).then(function(h){' +
+      'if(h&&h.indexOf("field-0")!==-1)return{fileField:"field-0",typeField:"field-1"};' +
+      'return{fileField:"data",typeField:"documentType"};' +
+    '}).catch(function(){return{fileField:"field-0",typeField:"field-1"};});' +
+  '}' +
+  'function pollStats(attempt){' +
+    'if(attempt>30){busy=false;submitBtn.disabled=false;setStatus("Still processing in background. Click Refresh Dashboard Now to check results.","warn");if(refreshEl)refreshEl.hidden=false;return;}' +
+    'pollTimer=setTimeout(function(){' +
+      'fetch(JSON_URL,{cache:"no-store"}).then(function(r){return r.json();}).then(function(d){' +
+        'var curTotal=(Number(d.allNonDuplicateDocuments)||0)+(Number(d.duplicateDocuments)||0);' +
+        'var curDups=Number(d.duplicateDocuments)||0;' +
+        'var curFailed=Number(d.failedDocuments)||0;' +
+        'if(curTotal>BASE_TOTAL){' +
+          'busy=false;submitBtn.disabled=false;' +
+          'var msg="Document processed! Refreshing dashboard...";' +
+          'var cls="ok";' +
+          'var settleMs=1600;' +
+          'if(curFailed>BASE_FAILED){msg="Document failed extraction or validation. Refreshing to show flags...";cls="err";settleMs=500;}' +
+          'else if(curDups>BASE_DUPS){msg="Duplicate detected — audit row logged without changing KPIs. Refreshing...";cls="warn";settleMs=500;}' +
+          'setStatus(msg,cls);' +
+          'setTimeout(function(){window.location.href=STATS_URL;},settleMs);' +
+          'return;' +
+        '}' +
+        'pollStats(attempt+1);' +
+      '}).catch(function(){pollStats(attempt+1);});' +
+    '},2500);' +
+  '}' +
+  'if(form){form.addEventListener("submit",function(e){' +
+    'e.preventDefault();' +
+    'if(busy)return;' +
+    'var f=fileInput&&fileInput.files&&fileInput.files[0];' +
+    'if(!f){setStatus("Please choose a PNG, JPG, or PDF file first.","err");return;}' +
+    'busy=true;submitBtn.disabled=true;if(refreshEl)refreshEl.hidden=true;' +
+    'setStatus("Uploading file to Matmissionen pipeline...","info");' +
+    'Promise.all([' +
+      'detectFields(),' +
+      'fetch(JSON_URL,{cache:"no-store"}).then(function(r){return r.json();}).catch(function(){return null;})' +
+    ']).then(function(pair){' +
+      'var fields=pair[0];var snap=pair[1];' +
+      'if(snap){BASE_TOTAL=(Number(snap.allNonDuplicateDocuments)||0)+(Number(snap.duplicateDocuments)||0);BASE_DUPS=Number(snap.duplicateDocuments)||0;BASE_FAILED=Number(snap.failedDocuments)||0;}' +
+      'var fd=new FormData();' +
+      'fd.append(fields.fileField,f,f.name);' +
+      'fd.append(fields.typeField,typeSelect?typeSelect.value:"transport_invoice");' +
+      'return fetch(INTAKE_URL,{method:"POST",body:fd});' +
+    '}).then(function(res){' +
+      'if(!res.ok)throw new Error("HTTP "+res.status);' +
+      'setStatus("Received! AI is reading printed values & running trust checks (usually 5–15s)...","info");' +
+      'pollStats(0);' +
+    '}).catch(function(err){' +
+      'busy=false;submitBtn.disabled=false;' +
+      'setStatus("Upload failed: "+(err&&err.message?err.message:"network error"),"err");' +
+    '});' +
+  '});}' +
+'})();</script>';
 
 var html = '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
   '<meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -1086,9 +1179,12 @@ var html = '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
   '.header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:20px}' +
   'h1{margin:0;font-size:22px;color:#0f291e}' +
   '.subtitle{color:#52606d;font-size:13px;margin-top:2px}' +
-  '.actions{display:flex;gap:8px;flex-wrap:wrap}' +
-  '.btn{display:inline-block;padding:7px 12px;border-radius:6px;background:#fff;border:1px solid #cbd2d9;color:#1f2933;text-decoration:none;font-size:13px;font-weight:600}' +
+  '.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}' +
+  '.btn{display:inline-block;padding:8px 13px;border-radius:6px;background:#fff;border:1px solid #cbd2d9;color:#1f2933;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;line-height:1.2}' +
   '.btn:hover{background:#f0f4f8}' +
+  '.btn-primary{background:#1e6f50;border-color:#1e6f50;color:#fff}' +
+  '.btn-primary:hover{background:#16563d}' +
+  '.btn:disabled{opacity:.6;cursor:not-allowed}' +
   '.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:12px;margin-bottom:20px}' +
   '.card{background:#fff;border:1px solid #e4e7eb;border-radius:8px;padding:14px 16px}' +
   '.card-label{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#616e7c;font-weight:600}' +
@@ -1117,11 +1213,31 @@ var html = '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
   '.kpi-mini{display:flex;flex-wrap:wrap;gap:18px;font-size:13px;margin-bottom:10px;color:#334e68}' +
   '.empty-state{background:#fff;border:1px dashed #cbd2d9;border-radius:8px;padding:28px;text-align:center;margin-bottom:20px}' +
   '.grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:16px}' +
+  '.modal-backdrop{position:fixed;inset:0;background:rgba(15,41,30,.48);display:flex;align-items:center;justify-content:center;padding:16px;z-index:1000}' +
+  '.modal-backdrop[hidden]{display:none}' +
+  '.modal-card{background:#fff;border-radius:10px;width:100%;max-width:460px;padding:20px 22px;box-shadow:0 20px 45px rgba(16,42,67,.22);border:1px solid #d9e2ec}' +
+  '.modal-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}' +
+  '.modal-head h2{margin:0;font-size:18px;color:#0f291e}' +
+  '.modal-close{background:none;border:0;font-size:22px;line-height:1;color:#616e7c;cursor:pointer;padding:2px 6px}' +
+  '.field{margin:14px 0}' +
+  '.field label{display:block;font-size:13px;font-weight:600;color:#243b53;margin-bottom:6px}' +
+  '.file-box{display:block;border:1px dashed #9fb3c8;border-radius:8px;padding:14px;background:#f8fafc;cursor:pointer;font-size:13px;color:#486581}' +
+  '.file-box input{display:block;width:100%;margin-top:6px;font-size:13px}' +
+  'select{width:100%;padding:8px 10px;border-radius:6px;border:1px solid #cbd2d9;font-size:13px;background:#fff;color:#102a43}' +
+  '.modal-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}' +
+  '.modal-status{margin-top:12px;padding:10px 12px;border-radius:6px;font-size:13px;background:#f0f4f8;color:#243b53}' +
+  '.modal-status.info{background:#ebf8ff;color:#2b6cb0}' +
+  '.modal-status.ok{background:#ecfdf5;color:#065f46}' +
+  '.modal-status.warn{background:#fffbeb;color:#92400e}' +
+  '.modal-status.err{background:#fef2f2;color:#991b1b}' +
   '</style></head><body><div class="wrap">' +
   '<div class="header"><div><h1>Matmissionen — Document Trust &amp; Transport Dashboard</h1>' +
   '<div class="subtitle">Deterministic KPIs from canonical Data Tables' + (batchId ? (' · Batch: ' + escHtml(batchId)) : '') + '</div></div>' +
-  '<div class="actions"><a class="btn" href="' + escHtml(jsonUrl) + '">JSON API (?format=json)</a>' +
-  '<a class="btn" href="' + escHtml(csvUrl) + '">Download CSV (?format=csv)</a></div></div>' +
+  '<div class="actions">' +
+  '<button type="button" class="btn btn-primary" data-open-upload="1">+ Upload Document</button>' +
+  '<a class="btn" href="' + escHtml(csvUrl) + '" download="matmissionen-shipments.csv" title="Download all active transport shipments as an Excel-compatible spreadsheet (.csv)">Download CSV</a>' +
+  '<a class="btn" href="' + escHtml(jsonUrl) + '" title="Open machine-readable JSON feed (?format=json) for integrations &amp; audit checks">JSON API</a>' +
+  '</div></div>' +
   emptyBanner +
   '<div class="cards">' +
   renderKpiCard('Documents', fmtInt(activeTransportDocs.length), docSub) +
@@ -1143,7 +1259,20 @@ var html = '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
   '<section class="panel"><h2>Flags by Document</h2>' + flagsDocHtml + '</section>' +
   '<section class="panel"><h2>Flags by Code</h2><table><thead><tr><th>Code</th><th>Severity</th><th class="num">Count</th><th class="num">Docs</th><th>Example message</th></tr></thead><tbody>' + flagsCodeHtml + '</tbody></table></section>' +
   energyHtml +
-  '</div></body></html>';
+  '</div>' +
+  '<div class="modal-backdrop" id="upload-modal" hidden role="dialog" aria-modal="true" aria-labelledby="upload-modal-title">' +
+  '<div class="modal-card">' +
+  '<div class="modal-head"><h2 id="upload-modal-title">Upload Document</h2><button type="button" class="modal-close" id="upload-close" aria-label="Close">&times;</button></div>' +
+  '<p class="muted" style="margin:0 0 10px">Reads printed fields only, runs deterministic checks, blocks duplicates, and refreshes the dashboard automatically.</p>' +
+  '<form id="upload-form">' +
+  '<div class="field"><label class="file-box" for="upload-file"><span>Document file (PNG, JPG, JPEG, PDF)</span><input id="upload-file" type="file" accept=".png,.jpg,.jpeg,.pdf,image/png,image/jpeg,application/pdf" required><div id="upload-file-name" class="muted" style="margin-top:6px">Choose a carrier invoice or energy bill</div></label></div>' +
+  '<div class="field"><label for="upload-type">Document type</label><select id="upload-type"><option value="transport_invoice">Transport Invoice (transport_invoice)</option><option value="energy_bill">Energy Bill (energy_bill)</option></select></div>' +
+  '<div id="upload-status" class="modal-status" hidden></div>' +
+  '<div id="upload-refresh" style="margin-top:10px" hidden><a class="btn btn-primary" href="' + escHtml(statsBaseUrl) + '">Refresh Dashboard Now</a></div>' +
+  '<div class="modal-foot"><button type="button" class="btn" id="upload-cancel">Cancel</button><button type="submit" class="btn btn-primary" id="upload-submit">Upload &amp; Analyze</button></div>' +
+  '</form></div></div>' +
+  modalScript +
+  '</body></html>';
 
 return [{
   json: {
