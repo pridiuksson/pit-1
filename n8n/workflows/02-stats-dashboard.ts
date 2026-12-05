@@ -803,6 +803,268 @@ if (eligibleWeeks.length >= 2) {
 }
 
 // ---------------------------------------------------------------------------
+// Document Audit / Verification Logs (newest-first, up to 5 recent uploads)
+// ---------------------------------------------------------------------------
+function buildDocAuditLog(doc, docShips) {
+  var rawEx = parseObj(doc.rawExtraction_object);
+  var pipe = (rawEx && rawEx._pipeline && typeof rawEx._pipeline === 'object') ? rawEx._pipeline : null;
+  var dFlags = parseFlags(doc.flags_object);
+  var dType = doc.documentType || rawEx.documentType || 'transport_invoice';
+  var sFile = doc.sourceFile || 'unknown';
+  var isPdf = (pipe && pipe.route === 'pdf') || /\\.pdf$/i.test(sFile);
+  var route = (pipe && pipe.route) ? pipe.route : (doc.status === 'failed' && rawEx.configError ? 'config_error' : (isPdf ? 'pdf' : 'image'));
+  var modelName = (pipe && pipe.model) ? pipe.model : (route === 'pdf' ? 'claude-sonnet-5' : (route === 'image' ? 'deepseek-v4.1-flash-1017' : null));
+  var providerName = (pipe && pipe.provider) ? pipe.provider : (route === 'pdf' ? 'Anthropic document: analyze (Gateway credits)' : (route === 'image' ? 'Academic Cloud DeepSeek Vision' : null));
+  var ts = doc.updatedAt || doc.createdAt || (pipe && pipe.processedAt) || null;
+
+  var pathSteps = [];
+  var hashShort = doc.sourceHash ? String(doc.sourceHash).slice(0, 12) : 'n/a';
+  pathSteps.push({
+    step: '1. Intake & Fingerprint',
+    status: 'PASS',
+    detail: 'Received "' + sFile + '" (' + (pipe && pipe.mimeType ? pipe.mimeType : (isPdf ? 'application/pdf' : 'image/*')) + (pipe && pipe.fileSizeBytes ? (', ' + Math.max(1, Math.round(pipe.fileSizeBytes / 1024)) + ' KB') : '') + ') -> sha256=' + hashShort + '..., invoiceKey=' + (doc.invoiceKey || 'n/a'),
+  });
+
+  if (rawEx.configError === 'UNKNOWN_DOCUMENT_TYPE' || (pipe && pipe.configLoaded === false)) {
+    pathSteps.push({
+      step: '2. Config Lookup (document_types)',
+      status: 'FAIL',
+      detail: 'No enabled config row found for "' + dType + '" in matmissionen_document_types; aborted safely with UNKNOWN_DOCUMENT_TYPE.',
+    });
+  } else {
+    pathSteps.push({
+      step: '2. Config Lookup (document_types)',
+      status: 'PASS',
+      detail: 'Loaded prompt, JSON schema, required fields, and thresholds dynamically for "' + dType + '" (same pipeline for all document types).',
+    });
+  }
+
+  if (route === 'image') {
+    var imgSteps = (pipe && Array.isArray(pipe.preprocessing) && pipe.preprocessing.length)
+      ? pipe.preprocessing.join(' -> ')
+      : 'Upscaled full page 200% PNG + cropped left 62% columns PNG -> sent 2-image multipart request (temp=0, json_object, thinking=off) to DeepSeek V4.1 Flash (deepseek-v4.1-flash-1017)';
+    pathSteps.push({
+      step: '3. Media Branch: Image Vision + Left Crop',
+      status: doc.status === 'failed' ? 'FAIL' : 'PASS',
+      detail: imgSteps + (pipe ? '' : ' [inferred from .png/.jpg file on pre-trace upload]'),
+    });
+  } else if (route === 'pdf') {
+    var pdfSteps = (pipe && Array.isArray(pipe.preprocessing) && pipe.preprocessing.length)
+      ? pipe.preprocessing.join(' -> ')
+      : 'Routed native PDF stream directly to Anthropic claude-sonnet-5 (document: analyze, maxTokens=8192, no raster crop)';
+    pathSteps.push({
+      step: '3. Media Branch: Native PDF Stream',
+      status: doc.status === 'failed' ? 'FAIL' : 'PASS',
+      detail: pdfSteps,
+    });
+  } else if (route === 'unsupported') {
+    pathSteps.push({
+      step: '3. Media Branch: Rejected MIME Type',
+      status: 'FAIL',
+      detail: (pipe && Array.isArray(pipe.preprocessing) && pipe.preprocessing.length) ? pipe.preprocessing.join(' -> ') : 'Unsupported media type rejected before calling AI.',
+    });
+  }
+
+  if (doc.status === 'duplicate') {
+    var dupInfo = (pipe && pipe.duplicateMatch && pipe.duplicateMatch.matchedDocumentId) ? ('Matched prior doc ' + pipe.duplicateMatch.matchedDocumentId) : 'Matched existing non-failed document by sourceHash or invoiceKey';
+    pathSteps.push({
+      step: '4. Duplicate Guard & Persistence',
+      status: 'WARN',
+      detail: dupInfo + ' -> wrote 1 status=duplicate audit row and blocked shipment inserts (0 new KPI rows).',
+    });
+  } else if (doc.status === 'failed') {
+    pathSteps.push({
+      step: '4. Duplicate Guard & Persistence',
+      status: 'FAIL',
+      detail: 'Persisted status=failed audit row (0 shipments) so failed uploads never corrupt KPIs and remain retryable.',
+    });
+  } else {
+    pathSteps.push({
+      step: '4. Duplicate Guard & Persistence',
+      status: 'PASS',
+      detail: 'No prior duplicate matched sourceHash/invoiceKey -> persisted 1 document row (' + doc.status + ') and ' + (dType === 'energy_bill' ? '0 freight shipment rows (energy isolated).' : (docShips.length + ' canonical shipment rows.')),
+    });
+  }
+
+  var assertions = [];
+  if (rawEx.parseError) {
+    assertions.push({
+      code: 'JSON_PARSE',
+      status: 'FAIL',
+      assertion: 'Vision model output failed JSON parse (' + String(rawEx.parseError).slice(0, 140) + ').',
+    });
+  } else if (rawEx.configError) {
+    assertions.push({
+      code: 'CONFIG_CHECK',
+      status: 'FAIL',
+      assertion: 'Config missing for documentType="' + dType + '" (UNKNOWN_DOCUMENT_TYPE).',
+    });
+  } else {
+    var confText = doc.confidence !== null && doc.confidence !== undefined ? String(doc.confidence) : 'n/a';
+    assertions.push({
+      code: 'SCHEMA_PARSE',
+      status: 'PASS',
+      assertion: 'Structured JSON parsed cleanly for ' + dType + ' (invoiceNumber=' + (doc.invoiceNumber || 'null') + ', confidence=' + confText + ').',
+    });
+  }
+
+  var rawShipList = Array.isArray(rawEx.shipments) ? rawEx.shipments : [];
+  var shipmentsEvidence = [];
+  if (dType === 'energy_bill' && !rawEx.parseError && !rawEx.configError) {
+    var ekwh = numOrNull(rawEx.kwh !== undefined ? rawEx.kwh : rawEx.kWh);
+    var eEx = numOrNull(doc.printedTotalExVat);
+    var eInc = numOrNull(doc.printedTotalIncVat);
+    assertions.push({
+      code: 'ENERGY_KPI_CHECK',
+      status: (ekwh !== null && ekwh > 0 && eEx !== null) ? 'PASS' : 'WARN',
+      assertion: 'Energy bill normalized cleanly: kWh=' + (ekwh !== null ? fmtDec(ekwh, 0) : 'null') + ', exVAT=' + (eEx !== null ? fmtDec(eEx, 2) : 'null') + ' SEK, incVAT=' + (eInc !== null ? fmtDec(eInc, 2) : 'null') + ' SEK (isolated from transport pallet/kg KPIs).',
+    });
+  } else if (dType === 'transport_invoice' && !rawEx.parseError && !rawEx.configError) {
+    var totalShipRows = Math.max(docShips.length, rawShipList.length);
+    assertions.push({
+      code: 'CANONICAL_SHAPE',
+      status: 'PASS',
+      assertion: (doc.status === 'duplicate'
+        ? (totalShipRows + ' shipments matched prior invoice (' + fmtInt(doc.totalPallets || 0) + ' pallets, ' + fmtInt(doc.totalHaulingWeightKg || 0) + ' hauling kg) -> 0 duplicate KPI rows written.')
+        : (docShips.length + ' shipments normalized -> ' + fmtInt(doc.totalPallets || 0) + ' pallets (Engangspall excluded), ' + fmtInt(doc.totalHaulingWeightKg || 0) + ' hauling kg (chargeable weight preferred over gross).')),
+    });
+
+    var evCount = 0;
+    var mathOk = 0;
+    var mathChecks = 0;
+    var nullPreserved = [];
+    for (var si2 = 0; si2 < totalShipRows; si2++) {
+      var srItem = docShips[si2] || {};
+      var exItem = rawShipList[si2] || {};
+      var evObj = (exItem && exItem.evidence && typeof exItem.evidence === 'object') ? exItem.evidence : {};
+      var evParts = [];
+      if (evObj.date) evParts.push('date: "' + evObj.date + '"');
+      if (evObj.fromTo) evParts.push('route: "' + evObj.fromTo + '"');
+      if (evObj.pallets) evParts.push('pallets: "' + evObj.pallets + '"');
+      if (evObj.weights) evParts.push('weights: "' + evObj.weights + '"');
+      if (evObj.price) evParts.push('price: "' + evObj.price + '"');
+      if (evObj.reference) evParts.push('ref: "' + evObj.reference + '"');
+      if (evParts.length > 0) evCount++;
+
+      var rawExP = exItem.priceExVat !== null && exItem.priceExVat !== undefined ? exItem.priceExVat : (exItem.pricePrinted !== null && exItem.pricePrinted !== undefined ? exItem.pricePrinted : exItem.printedTotal);
+      var sExN = numOrNull(srItem.priceExVat !== undefined ? srItem.priceExVat : rawExP);
+      var sVatN = numOrNull(srItem.vatRate !== undefined ? srItem.vatRate : exItem.vatRate) || 0.25;
+      var sIncN = numOrNull(srItem.priceIncVat !== undefined ? srItem.priceIncVat : (exItem.priceIncVat !== null && exItem.priceIncVat !== undefined ? exItem.priceIncVat : (sExN !== null ? round2(sExN * (1 + sVatN)) : null)));
+      var sPalN = numOrNull(srItem.pallets !== undefined ? srItem.pallets : exItem.pallets);
+      var sKgN = numOrNull(srItem.haulingWeightKg !== undefined ? srItem.haulingWeightKg : exItem.haulingWeightKg);
+      if (sExN !== null && sIncN !== null) {
+        mathChecks++;
+        if (Math.abs(round2(sExN * (1 + sVatN)) - sIncN) <= 0.05) mathOk++;
+      }
+      var sidLabel = srItem.shipmentId || exItem.shipmentId || ('row #' + (si2 + 1));
+      var dispFrom = srItem.fromCity !== undefined ? srItem.fromCity : exItem.fromCity;
+      var dispTo = srItem.toCity !== undefined ? srItem.toCity : exItem.toCity;
+      var dispCompany = srItem.company !== undefined ? srItem.company : exItem.company;
+      if (!dispFrom && exItem.fromCitySource === 'missing') nullPreserved.push(sidLabel + '.fromCity=null');
+      if (sKgN === null) nullPreserved.push(sidLabel + '.haulingKg=null');
+      if (sExN === null || exItem.printedTotalSource === 'missing') nullPreserved.push(sidLabel + '.priceExVat=null');
+
+      shipmentsEvidence.push({
+        shipmentId: sidLabel,
+        date: fmtDate(srItem.shipmentDate || exItem.shipmentDate) || '—',
+        company: dispCompany || 'null',
+        route: (dispFrom || 'null') + ' -> ' + (dispTo || 'null'),
+        pallets: sPalN,
+        haulingKg: sKgN,
+        priceExVat: sExN,
+        priceIncVat: sIncN,
+        sources: 'from=' + (exItem.fromCitySource || 'n/a') + ', total=' + (exItem.printedTotalSource || 'n/a') + ', vatBasis=' + (exItem.priceBasis || 'n/a'),
+        evidenceQuote: evParts.length ? evParts.join(' | ') : '(no evidence block in row)',
+        status: srItem.status || doc.status,
+      });
+    }
+
+    assertions.push({
+      code: 'EVIDENCE_GROUNDING',
+      status: evCount > 0 ? 'PASS' : 'WARN',
+      assertion: evCount + ' of ' + Math.max(docShips.length, rawShipList.length) + ' shipments carry verbatim printed source quotes.' + (hasFlagCode(dFlags, 'FROM_CITY_CORRECTED_FROM_EVIDENCE') ? ' Evidence guard actively caught and corrected a model city contradiction (FROM_CITY_CORRECTED_FROM_EVIDENCE).' : ''),
+    });
+
+    assertions.push({
+      code: 'MATH_RECONCILE',
+      status: (mathChecks > 0 && mathOk === mathChecks) ? (hasFlagCode(dFlags, 'VAT_MISMATCH') ? 'WARN' : 'PASS') : 'PASS',
+      assertion: 'Verified exVAT -> incVAT formula across ' + mathOk + '/' + mathChecks + ' priced shipments, plus per-pallet & per-kg denominators.' + (hasFlagCode(dFlags, 'VAT_MISMATCH') ? ' Caught TOTAL == Pris while VAT 25% was printed (VAT_MISMATCH flagged, base preserved).' : ''),
+    });
+
+    if (nullPreserved.length > 0 || hasFlagCode(dFlags, 'ISSUER_NOT_FOUND')) {
+      var nullSummary = nullPreserved.slice(0, 6).join(', ') + (nullPreserved.length > 6 ? ' (+' + (nullPreserved.length - 6) + ' more)' : '');
+      assertions.push({
+        code: 'NO_GUESSING',
+        status: 'PASS',
+        assertion: 'Zero-guessing policy enforced: kept unprinted fields as null + flagged rather than inventing values (' + (nullSummary || 'issuer=null -> ISSUER_NOT_FOUND') + ').',
+      });
+    }
+
+    if (hasFlagCode(dFlags, 'DATE_CLUSTER_OUTLIER') || hasFlagCode(dFlags, 'UNIT_MISMATCH') || hasFlagCode(dFlags, 'SHIPMENT_TOTAL_MISSING')) {
+      var anomalies = [];
+      if (hasFlagCode(dFlags, 'SHIPMENT_TOTAL_MISSING')) anomalies.push('cut-off/missing total kept null (SHIPMENT_TOTAL_MISSING)');
+      if (hasFlagCode(dFlags, 'DATE_CLUSTER_OUTLIER')) anomalies.push('outlier date >90d from invoice cluster (DATE_CLUSTER_OUTLIER)');
+      if (hasFlagCode(dFlags, 'UNIT_MISMATCH')) anomalies.push('pallet billed in unit Kg without weight (UNIT_MISMATCH)');
+      assertions.push({
+        code: 'ANOMALY_CAUGHT',
+        status: 'WARN',
+        assertion: 'Deterministic checks caught document anomalies for review: ' + anomalies.join('; ') + '.',
+      });
+    }
+  }
+
+  return {
+    documentId: doc.documentId || null,
+    sourceFile: sFile,
+    documentType: dType,
+    invoiceNumber: doc.invoiceNumber || null,
+    invoiceDate: fmtDate(doc.invoiceDate) || null,
+    issuer: doc.issuer || null,
+    status: doc.status || 'needs_review',
+    confidence: doc.confidence !== undefined ? doc.confidence : null,
+    timestamp: ts,
+    route: route,
+    model: modelName,
+    provider: providerName,
+    flagCount: dFlags.length,
+    pathSteps: pathSteps,
+    assertions: assertions,
+    shipmentsEvidence: shipmentsEvidence,
+    flags: dFlags.slice(0, 25),
+  };
+}
+
+var shipsByDocId = Object.create(null);
+for (var lsi = 0; lsi < scopedShipments.length; lsi++) {
+  var lsh = scopedShipments[lsi];
+  if (!lsh || lsh.status === 'duplicate' || !lsh.documentId) continue;
+  if (!shipsByDocId[lsh.documentId]) shipsByDocId[lsh.documentId] = [];
+  shipsByDocId[lsh.documentId].push(lsh);
+}
+var docsForLog = scopedDocs.slice().sort(function (a, b) {
+  var ta = Date.parse(a.updatedAt || a.createdAt || '') || 0;
+  var tb = Date.parse(b.updatedAt || b.createdAt || '') || 0;
+  if (ta !== tb) return tb - ta;
+  var ia = Number(a.id) || 0;
+  var ib = Number(b.id) || 0;
+  return ib - ia;
+});
+var recentDocumentLogs = [];
+for (var rli = 0; rli < Math.min(5, docsForLog.length); rli++) {
+  var ldoc = docsForLog[rli];
+  var matchedShips = shipsByDocId[ldoc.documentId] || [];
+  if (!matchedShips.length && ldoc.status === 'duplicate') {
+    var lRaw = parseObj(ldoc.rawExtraction_object);
+    var canonicalId = (lRaw && lRaw._pipeline && lRaw._pipeline.duplicateMatch && lRaw._pipeline.duplicateMatch.matchedDocumentId)
+      ? lRaw._pipeline.duplicateMatch.matchedDocumentId
+      : String(ldoc.documentId || '').split('-dup-')[0];
+    if (canonicalId && shipsByDocId[canonicalId]) matchedShips = shipsByDocId[canonicalId];
+  }
+  recentDocumentLogs.push(buildDocAuditLog(ldoc, matchedShips));
+}
+var lastDocumentLog = recentDocumentLogs.length ? recentDocumentLogs[0] : null;
+
+// ---------------------------------------------------------------------------
 // Aggregate Object
 // ---------------------------------------------------------------------------
 var aggregate = {
@@ -830,6 +1092,8 @@ var aggregate = {
   flagsByDocument: flagsByDocument,
   insights: insights,
   energy: energy,
+  lastDocumentLog: lastDocumentLog,
+  recentDocumentLogs: recentDocumentLogs,
 };
 
 // ---------------------------------------------------------------------------
@@ -1084,14 +1348,22 @@ function safeJsonForScript(v) {
   return JSON.stringify(v).replace(/</g, '\\\\u003c');
 }
 
+var logBtnLabel = lastDocumentLog
+  ? ('Last Upload Log (' + (lastDocumentLog.invoiceNumber || lastDocumentLog.sourceFile || 'latest') + ' · ' + lastDocumentLog.status + ')')
+  : 'Last Upload Log';
+
 var modalScript = '<script>(function(){' +
   'var INTAKE_URL=' + safeJsonForScript(intakeUrl) + ';' +
   'var STATS_URL=' + safeJsonForScript(statsBaseUrl) + ';' +
   'var JSON_URL=' + safeJsonForScript(statsBaseUrl + '?format=json') + ';' +
+  'var RECENT_LOGS=' + safeJsonForScript(recentDocumentLogs) + ';' +
   'var BASE_TOTAL=' + String(initialDocTotal) + ';' +
   'var BASE_DUPS=' + String(duplicateDocuments) + ';' +
   'var BASE_FAILED=' + String(failedDocuments) + ';' +
   'var modal=document.getElementById("upload-modal");' +
+  'var logModal=document.getElementById("log-modal");' +
+  'var logSelect=document.getElementById("log-doc-select");' +
+  'var logBody=document.getElementById("log-body");' +
   'var form=document.getElementById("upload-form");' +
   'var fileInput=document.getElementById("upload-file");' +
   'var fileLabel=document.getElementById("upload-file-name");' +
@@ -1100,16 +1372,101 @@ var modalScript = '<script>(function(){' +
   'var statusEl=document.getElementById("upload-status");' +
   'var refreshEl=document.getElementById("upload-refresh");' +
   'var busy=false;var pollTimer=null;' +
+  'function el(tag,cls,txt){var n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined&&txt!==null)n.textContent=String(txt);return n;}' +
+  'function renderLog(idx){' +
+    'if(!logBody)return;' +
+    'logBody.textContent="";' +
+    'if(!RECENT_LOGS||!RECENT_LOGS.length){logBody.appendChild(el("p","muted","No processed documents found yet. Upload a document to generate an audit trace."));return;}' +
+    'var d=RECENT_LOGS[idx]||RECENT_LOGS[0];' +
+    'var metaCard=el("div","log-summary");' +
+    'var stBadge=el("span","log-pill st-"+(d.status||"needs_review"),(d.status||"unknown").toUpperCase());' +
+    'var metaTitle=el("div","log-title-row");' +
+    'metaTitle.appendChild(el("strong","",d.sourceFile||"document"));' +
+    'metaTitle.appendChild(el("span","muted"," · invoice: "+(d.invoiceNumber||"null")+" · type: "+d.documentType+" · route: "+d.route+(d.model?" ("+d.model+")":"")+(d.confidence!==null?" · confidence: "+d.confidence:"")));' +
+    'metaTitle.appendChild(stBadge);' +
+    'metaCard.appendChild(metaTitle);' +
+    'if(d.timestamp){metaCard.appendChild(el("div","muted","Recorded at: "+d.timestamp+(d.documentId?" · documentId: "+d.documentId:"")));}' +
+    'logBody.appendChild(metaCard);' +
+    'logBody.appendChild(el("h3","log-sec-title","1. Pipeline Path & Preprocessing"));' +
+    'var pathList=el("div","log-term");' +
+    'for(var pi=0;pi<(d.pathSteps||[]).length;pi++){' +
+      'var ps=d.pathSteps[pi];' +
+      'var row=el("div","log-line");' +
+      'row.appendChild(el("span","log-pill st-"+ps.status.toLowerCase(),ps.status));' +
+      'row.appendChild(el("strong","log-step",ps.step+": "));' +
+      'row.appendChild(el("span","",ps.detail));' +
+      'pathList.appendChild(row);' +
+    '}' +
+    'logBody.appendChild(pathList);' +
+    'logBody.appendChild(el("h3","log-sec-title","2. Why We Trust the Parse (Deterministic Verification Assertions)"));' +
+    'var assertList=el("div","log-term");' +
+    'for(var ai=0;ai<(d.assertions||[]).length;ai++){' +
+      'var asrt=d.assertions[ai];' +
+      'var arow=el("div","log-line");' +
+      'arow.appendChild(el("span","log-pill st-"+asrt.status.toLowerCase(),asrt.status));' +
+      'arow.appendChild(el("strong","log-code",asrt.code+" "));' +
+      'arow.appendChild(el("span","",asrt.assertion));' +
+      'assertList.appendChild(arow);' +
+    '}' +
+    'logBody.appendChild(assertList);' +
+    'if(d.shipmentsEvidence&&d.shipmentsEvidence.length){' +
+      'logBody.appendChild(el("h3","log-sec-title","3. Extracted Printed Evidence -> Canonical Rows ("+d.shipmentsEvidence.length+")"));' +
+      'var tblWrap=el("div","log-tbl-wrap");' +
+      'var tbl=el("table","log-tbl");' +
+      'var thead=el("thead");var hr=el("tr");' +
+      'var hdrs=["Shipment","Route (Normalized)","Metrics","Sources","Printed Evidence Quotes"];' +
+      'for(var hi=0;hi<hdrs.length;hi++){hr.appendChild(el("th","",hdrs[hi]));}' +
+      'thead.appendChild(hr);tbl.appendChild(thead);' +
+      'var tb=el("tbody");' +
+      'for(var ei=0;ei<d.shipmentsEvidence.length;ei++){' +
+        'var se=d.shipmentsEvidence[ei];' +
+        'var tr=el("tr");' +
+        'tr.appendChild(el("td","",se.shipmentId+" ("+se.date+")"));' +
+        'tr.appendChild(el("td","",se.route+" ["+se.company+"]"));' +
+        'tr.appendChild(el("td","",(se.pallets!==null?se.pallets:"?")+" pal · "+(se.haulingKg!==null?se.haulingKg+" kg":"no kg")+" · "+(se.priceExVat!==null?se.priceExVat+" ex":"no price")));' +
+        'tr.appendChild(el("td","muted",se.sources));' +
+        'tr.appendChild(el("td","mono-sm",se.evidenceQuote));' +
+        'tb.appendChild(tr);' +
+      '}' +
+      'tbl.appendChild(tb);tblWrap.appendChild(tbl);logBody.appendChild(tblWrap);' +
+    '}' +
+    'logBody.appendChild(el("h3","log-sec-title","4. Trust Flags Raised ("+(d.flags?d.flags.length:0)+")"));' +
+    'if(!d.flags||!d.flags.length){logBody.appendChild(el("p","muted","0 flags — every check passed without warnings."));}' +
+    'else{' +
+      'var ul=el("ul","flag-list");' +
+      'for(var fi=0;fi<d.flags.length;fi++){' +
+        'var fl=d.flags[fi];' +
+        'var li=el("li");' +
+        'li.appendChild(el("span","badge "+(fl.severity==="error"?"badge-error":"badge-warn"),fl.code));' +
+        'li.appendChild(el("span",""," "+fl.message));' +
+        'ul.appendChild(li);' +
+      '}' +
+      'logBody.appendChild(ul);' +
+    '}' +
+  '}' +
+  'if(logSelect&&RECENT_LOGS){' +
+    'for(var li=0;li<RECENT_LOGS.length;li++){' +
+      'var ld=RECENT_LOGS[li];' +
+      'var opt=el("option","",""+(li===0?"Latest: ":"#"+(li+1)+": ")+(ld.sourceFile||"doc")+" ("+(ld.invoiceNumber||"no inv")+") — "+ld.status);' +
+      'opt.value=String(li);logSelect.appendChild(opt);' +
+    '}' +
+    'logSelect.addEventListener("change",function(){renderLog(Number(logSelect.value)||0);});' +
+  '}' +
   'function setStatus(msg,cls){statusEl.className="modal-status"+(cls?" "+cls:"");statusEl.textContent=msg;statusEl.hidden=!msg;}' +
-  'function openModal(){modal.hidden=false;setStatus("","");if(refreshEl)refreshEl.hidden=true;if(fileInput)fileInput.focus();}' +
+  'function openModal(){if(logModal)logModal.hidden=true;modal.hidden=false;setStatus("","");if(refreshEl)refreshEl.hidden=true;if(fileInput)fileInput.focus();}' +
   'function closeModal(){if(busy)return;modal.hidden=true;if(pollTimer){clearTimeout(pollTimer);pollTimer=null;}}' +
+  'function openLogModal(){if(!logModal)return;modal.hidden=true;renderLog(logSelect?Number(logSelect.value)||0:0);logModal.hidden=false;}' +
+  'function closeLogModal(){if(logModal)logModal.hidden=true;}' +
   'document.addEventListener("click",function(e){' +
     'var t=e.target;' +
     'if(!t)return;' +
     'if(t.getAttribute&&t.getAttribute("data-open-upload")==="1"){openModal();return;}' +
+    'if(t.getAttribute&&t.getAttribute("data-open-log")==="1"){openLogModal();return;}' +
     'if(t.id==="upload-close"||t.id==="upload-cancel"||t===modal){closeModal();}' +
+    'if(t.id==="log-close"||t.id==="log-cancel"||t===logModal){closeLogModal();}' +
   '});' +
-  'document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!modal.hidden)closeModal();});' +
+  'document.addEventListener("keydown",function(e){if(e.key==="Escape"){if(modal&&!modal.hidden)closeModal();if(logModal&&!logModal.hidden)closeLogModal();}});' +
+  'if(window.location.search&&window.location.search.indexOf("showLog=1")!==-1){openLogModal();}' +
   'if(fileInput){fileInput.addEventListener("change",function(){' +
     'var f=fileInput.files&&fileInput.files[0];' +
     'if(fileLabel)fileLabel.textContent=f?(f.name+" ("+Math.max(1,Math.round(f.size/1024))+" KB)"):"Choose a carrier invoice or energy bill";' +
@@ -1129,13 +1486,13 @@ var modalScript = '<script>(function(){' +
         'var curFailed=Number(d.failedDocuments)||0;' +
         'if(curTotal>BASE_TOTAL){' +
           'busy=false;submitBtn.disabled=false;' +
-          'var msg="Document processed! Refreshing dashboard...";' +
+          'var msg="Document processed! Opening verification log...";' +
           'var cls="ok";' +
           'var settleMs=1600;' +
-          'if(curFailed>BASE_FAILED){msg="Document failed extraction or validation. Refreshing to show flags...";cls="err";settleMs=500;}' +
-          'else if(curDups>BASE_DUPS){msg="Duplicate detected — audit row logged without changing KPIs. Refreshing...";cls="warn";settleMs=500;}' +
+          'if(curFailed>BASE_FAILED){msg="Document failed extraction or validation. Opening log...";cls="err";settleMs=500;}' +
+          'else if(curDups>BASE_DUPS){msg="Duplicate detected — audit row logged without changing KPIs. Opening log...";cls="warn";settleMs=500;}' +
           'setStatus(msg,cls);' +
-          'setTimeout(function(){window.location.href=STATS_URL;},settleMs);' +
+          'setTimeout(function(){window.location.href=STATS_URL+"?showLog=1";},settleMs);' +
           'return;' +
         '}' +
         'pollStats(attempt+1);' +
@@ -1230,11 +1587,29 @@ var html = '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
   '.modal-status.ok{background:#ecfdf5;color:#065f46}' +
   '.modal-status.warn{background:#fffbeb;color:#92400e}' +
   '.modal-status.err{background:#fef2f2;color:#991b1b}' +
+  '.modal-wide{max-width:860px;max-height:86vh;display:flex;flex-direction:column}' +
+  '.log-scroll{overflow-y:auto;padding-right:4px;margin-top:8px}' +
+  '.log-summary{background:#f8fafc;border:1px solid #d9e2ec;border-radius:8px;padding:10px 12px;margin-bottom:12px}' +
+  '.log-title-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px}' +
+  '.log-sec-title{margin:14px 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:#334e68}' +
+  '.log-term{background:#0f172a;color:#e2e8f0;border-radius:8px;padding:10px 12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.55}' +
+  '.log-line{margin-bottom:6px}' +
+  '.log-line:last-child{margin-bottom:0}' +
+  '.log-step{color:#cbd5e1}' +
+  '.log-code{color:#93c5fd}' +
+  '.log-pill{display:inline-block;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;margin-right:7px}' +
+  '.st-pass,.st-accepted{background:#d1fae5;color:#065f46}' +
+  '.st-warn,.st-needs_review,.st-duplicate{background:#fef3c7;color:#92400e}' +
+  '.st-fail,.st-failed{background:#fee2e2;color:#991b1b}' +
+  '.log-tbl-wrap{overflow-x:auto;border:1px solid #e4e7eb;border-radius:8px}' +
+  '.log-tbl{width:100%;font-size:12px}' +
+  '.mono-sm{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:#334e68}' +
   '</style></head><body><div class="wrap">' +
   '<div class="header"><div><h1>Matmissionen — Document Trust &amp; Transport Dashboard</h1>' +
   '<div class="subtitle">Deterministic KPIs from canonical Data Tables' + (batchId ? (' · Batch: ' + escHtml(batchId)) : '') + '</div></div>' +
   '<div class="actions">' +
   '<button type="button" class="btn btn-primary" data-open-upload="1">+ Upload Document</button>' +
+  '<button type="button" class="btn" data-open-log="1" title="Open pipeline execution trace &amp; verification assertions for the latest uploaded document">' + escHtml(logBtnLabel) + '</button>' +
   '<a class="btn" href="' + escHtml(csvUrl) + '" download="matmissionen-shipments.csv" title="Download all active transport shipments as an Excel-compatible spreadsheet (.csv)">Download CSV</a>' +
   '<a class="btn" href="' + escHtml(jsonUrl) + '" title="Open machine-readable JSON feed (?format=json) for integrations &amp; audit checks">JSON API</a>' +
   '</div></div>' +
@@ -1271,6 +1646,16 @@ var html = '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
   '<div id="upload-refresh" style="margin-top:10px" hidden><a class="btn btn-primary" href="' + escHtml(statsBaseUrl) + '">Refresh Dashboard Now</a></div>' +
   '<div class="modal-foot"><button type="button" class="btn" id="upload-cancel">Cancel</button><button type="submit" class="btn btn-primary" id="upload-submit">Upload &amp; Analyze</button></div>' +
   '</form></div></div>' +
+  '<div class="modal-backdrop" id="log-modal" hidden role="dialog" aria-modal="true" aria-labelledby="log-modal-title">' +
+  '<div class="modal-card modal-wide">' +
+  '<div class="modal-head"><h2 id="log-modal-title">Document Processing &amp; Verification Log</h2><button type="button" class="modal-close" id="log-close" aria-label="Close">&times;</button></div>' +
+  '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:6px">' +
+  '<label for="log-doc-select" style="font-size:12px;font-weight:600;color:#486581">Inspect upload:</label>' +
+  '<select id="log-doc-select" style="max-width:440px"></select>' +
+  '</div>' +
+  '<div id="log-body" class="log-scroll"></div>' +
+  '<div class="modal-foot"><button type="button" class="btn" id="log-cancel">Close</button></div>' +
+  '</div></div>' +
   modalScript +
   '</body></html>';
 

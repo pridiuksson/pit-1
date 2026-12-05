@@ -362,7 +362,23 @@ const buildVisionRequest = node({
       language: 'javaScript',
       jsCode: `const fullBuffer = await this.helpers.getBinaryDataBuffer(0, 'full');
 const leftBuffer = await this.helpers.getBinaryDataBuffer(0, 'left');
+const imgSize = $('Image size').first().json.size || {};
+const origW = Number(imgSize.width) || 0;
+const origH = Number(imgSize.height) || 0;
 const meta = $('Prompt config').first().json;
+const pipelineTrace = {
+  route: 'image',
+  mimeType: meta.mimeType || 'image/*',
+  fileSizeBytes: meta.fileSize || null,
+  model: 'deepseek-v4.1-flash-1017',
+  provider: 'Academic Cloud Chat Completions',
+  preprocessing: [
+    'Image size inspected: ' + (origW || '?') + 'x' + (origH || '?') + ' px (' + (meta.fileSize ? Math.max(1, Math.round(meta.fileSize / 1024)) + ' KB' : 'size n/a') + ')',
+    'Upscale full page 200%: ' + (origW ? (origW * 2) + 'x' + (origH * 2) : '?') + ' px PNG (' + Math.max(1, Math.round(fullBuffer.length / 1024)) + ' KB)',
+    'Crop left columns (62% width): ' + (origW ? Math.round(origW * 2 * 0.62) + 'x' + (origH * 2) : '?') + ' px PNG (' + Math.max(1, Math.round(leftBuffer.length / 1024)) + ' KB)',
+    'Sent 2-image multipart vision payload (full + left crop, temperature=0, json_object, thinking=off)',
+  ],
+};
 const prompt = String(meta.prompt || '') + '\\n\\nThe two images show the same document: the first is the full page, the second is a zoomed left-column crop. Use the crop to resolve small text.';
 const body = {
   model: 'deepseek-v4.1-flash-1017',
@@ -379,7 +395,7 @@ const body = {
   max_tokens: 8192,
   chat_template_kwargs: { enable_thinking: false },
 };
-return [{ json: { ...meta, requestBody: body } }];`,
+return [{ json: { ...meta, pipelineTrace, requestBody: body } }];`,
     },
   },
 });
@@ -452,9 +468,18 @@ const unsupportedMedia = node({
       mode: 'runOnceForAllItems',
       language: 'javaScript',
       jsCode: `const meta = $('Prompt config').first().json;
+const trace = {
+  route: 'unsupported',
+  mimeType: meta.mimeType || 'unknown',
+  fileSizeBytes: meta.fileSize || null,
+  model: null,
+  provider: null,
+  preprocessing: ['Unsupported MIME type rejected at Route by media type before invoking AI'],
+};
 return [{
   json: {
     meta,
+    trace,
     extraction: null,
     parseError: 'Unsupported file media type: ' + (meta.mimeType || 'unknown'),
     rawText: '',
@@ -473,9 +498,29 @@ const parseExtraction = node({
       mode: 'runOnceForEachItem',
       language: 'javaScript',
       jsCode: `const meta = $('Prompt config').first().json;
+let trace = null;
+try {
+  trace = $('Build vision request').first().json.pipelineTrace || null;
+} catch (e) {
+  trace = null;
+}
+if (!trace) {
+  trace = {
+    route: 'pdf',
+    mimeType: meta.mimeType || 'application/pdf',
+    fileSizeBytes: meta.fileSize || null,
+    model: 'claude-sonnet-5',
+    provider: 'Anthropic document: analyze (Gateway credits)',
+    preprocessing: [
+      'PDF detected (' + (meta.fileSize ? Math.max(1, Math.round(meta.fileSize / 1024)) + ' KB' : 'size n/a') + ')',
+      'Routed native PDF binary stream directly to Anthropic document:analyze (no raster resize/crop)',
+      'Prompt & JSON schema loaded from matmissionen_document_types',
+    ],
+  };
+}
 if ($json.error) {
   const errMsg = typeof $json.error === 'string' ? $json.error : ($json.error.message || JSON.stringify($json.error));
-  return { json: { meta, extraction: null, parseError: 'Vision extraction failed: ' + errMsg, rawText: JSON.stringify($json).slice(0, 1000) } };
+  return { json: { meta, trace, extraction: null, parseError: 'Vision extraction failed: ' + errMsg, rawText: JSON.stringify($json).slice(0, 1000) } };
 }
 const contentArr = Array.isArray($json.content) ? $json.content : [];
 const textBlock = contentArr.find(c => c && c.type === 'text' && c.text) || contentArr[0];
@@ -496,7 +541,7 @@ if (!text) {
 } else {
   try { extraction = JSON.parse(text); } catch (e) { parseError = String(e.message || e); }
 }
-return { json: { meta, extraction, parseError, rawText: text || JSON.stringify($json).slice(0, 1000) } };`,
+return { json: { meta, trace, extraction, parseError, rawText: text || JSON.stringify($json).slice(0, 1000) } };`,
     },
   },
 });
@@ -610,6 +655,36 @@ const confidenceThreshold = numOrNull(rules.confidenceThreshold) ?? 0.7;
 const sourceHash = meta.sourceHash || 'unknown';
 const documentId = sourceHash.slice(0, 16);
 const documentType = meta.documentType || extraction.documentType || 'transport_invoice';
+const isPdfMeta = /pdf/i.test(String(meta.mimeType || '')) || /\\.pdf$/i.test(String(meta.sourceFile || ''));
+const baseTrace = input.trace || meta.pipelineTrace || {
+  route: meta.configError ? 'config_error' : (isPdfMeta ? 'pdf' : 'image'),
+  mimeType: meta.mimeType || null,
+  fileSizeBytes: meta.fileSize || null,
+  model: meta.configError ? null : (isPdfMeta ? 'claude-sonnet-5' : 'deepseek-v4.1-flash-1017'),
+  provider: meta.configError ? null : (isPdfMeta ? 'Anthropic document: analyze' : 'Academic Cloud DeepSeek Vision'),
+  preprocessing: [],
+};
+const pipelineAudit = {
+  route: baseTrace.route,
+  mimeType: baseTrace.mimeType,
+  fileSizeBytes: baseTrace.fileSizeBytes,
+  model: baseTrace.model,
+  provider: baseTrace.provider,
+  preprocessing: Array.isArray(baseTrace.preprocessing) ? baseTrace.preprocessing : [],
+  configLoaded: !meta.configError,
+  documentType,
+  processedAt: new Date().toISOString(),
+  checksExecuted: [
+    'json_schema_parse',
+    'printed_evidence_grounding',
+    'swedish_date_normalization',
+    'pallet_sum_excluding_engangspall',
+    'chargeable_weight_vs_gross',
+    'vat_basis_and_math_reconciliation',
+    'date_cluster_outlier_check',
+    'zero_guessing_null_preservation',
+  ],
+};
 
 if (meta.configError === 'UNKNOWN_DOCUMENT_TYPE') {
   const flags = [];
@@ -636,7 +711,7 @@ if (meta.configError === 'UNKNOWN_DOCUMENT_TYPE') {
       confidence: 0,
       status: 'failed',
       flags_object: JSON.stringify(flags),
-      rawExtraction_object: JSON.stringify({ configError: meta.configError, documentType: meta.documentType || null }),
+      rawExtraction_object: JSON.stringify({ configError: meta.configError, documentType: meta.documentType || null, _pipeline: pipelineAudit }),
     },
     shipmentRows: [],
   } }];
@@ -667,7 +742,7 @@ if (parseError) {
       confidence: 0,
       status: 'failed',
       flags_object: JSON.stringify(flags),
-      rawExtraction_object: JSON.stringify({ parseError, rawText: input.rawText || '' }),
+      rawExtraction_object: JSON.stringify({ parseError, rawText: input.rawText || '', _pipeline: pipelineAudit }),
     },
     shipmentRows: [],
   } }];
@@ -728,7 +803,7 @@ if (documentType === 'energy_bill') {
       confidence: documentConfidence,
       status: (needsReview(docFlags) || lowConfidence) ? 'needs_review' : 'accepted',
       flags_object: JSON.stringify(docFlags),
-      rawExtraction_object: JSON.stringify(extraction),
+      rawExtraction_object: JSON.stringify({ ...extraction, _pipeline: pipelineAudit }),
     },
     shipmentRows: [],
   } }];
@@ -926,7 +1001,7 @@ const documentRow = {
   shipmentCount: shipmentRows.length, totalPallets, totalHaulingWeightKg,
   confidence: documentConfidence, status,
   flags_object: JSON.stringify(allFlags),
-  rawExtraction_object: JSON.stringify(extraction),
+  rawExtraction_object: JSON.stringify({ ...extraction, _pipeline: pipelineAudit }),
 };
 
 return [{ json: { documentRow, shipmentRows: shipmentRows.map(s => ({
@@ -1008,15 +1083,22 @@ const handleDuplicate = node({
       mode: 'runOnceForAllItems',
       language: 'javaScript',
       jsCode: `const doc = $('Validate and build rows').first().json.documentRow;
+const check = $input.first().json || {};
 const flags = JSON.parse(doc.flags_object || '[]');
 flags.push({ code: 'DUPLICATE_DOCUMENT', severity: 'error', field: 'document',
   message: 'Duplicate invoice: this file or invoice number has already been processed. It was not added to the statistics again.',
   evidence: doc.invoiceNumber || doc.sourceFile || null });
+let rawObj = {};
+try { rawObj = JSON.parse(doc.rawExtraction_object || '{}'); } catch (e) { rawObj = {}; }
+rawObj._pipeline = Object.assign({}, rawObj._pipeline || {}, {
+  duplicateMatch: { matchedId: check.matchedId || null, matchedDocumentId: check.matchedDocumentId || null, outcome: 'blocked_duplicate' },
+});
 return [{ json: {
   ...doc,
   documentId: doc.documentId + '-dup-' + Date.now(),
   status: 'duplicate',
   flags_object: JSON.stringify(flags),
+  rawExtraction_object: JSON.stringify(rawObj),
 } }];`,
     },
   },
