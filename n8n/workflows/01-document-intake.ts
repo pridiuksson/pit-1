@@ -161,23 +161,38 @@ const prepare = node({
       language: 'javaScript',
       jsCode: `const crypto = require('crypto');
 const item = $input.first();
-const bin = item.binary.data;
-const buffer = await this.helpers.getBinaryDataBuffer(0, 'data');
+const binObj = (item && item.binary && typeof item.binary === 'object') ? item.binary : {};
+const binKey = binObj.data ? 'data' : Object.keys(binObj)[0];
+if (!binKey || !binObj[binKey]) {
+  return [{
+    json: {
+      ...(item && item.json ? item.json : {}),
+      configError: 'MISSING_FILE',
+      sourceFile: 'missing-file',
+      mimeType: 'application/octet-stream',
+      fileSize: 0,
+      sourceHash: 'missing-' + Date.now(),
+      documentTypeHint: (item && item.json && item.json.documentType) || 'transport_invoice',
+      previewDataUrl: null,
+    },
+  }];
+}
+const bin = binObj[binKey];
+const buffer = await this.helpers.getBinaryDataBuffer(0, binKey);
 const sourceHash = crypto.createHash('sha256').update(buffer).digest('hex');
-const rawMime = String(bin.mimeType || 'application/octet-stream');
-const mimeLower = rawMime.toLowerCase();
+const mimeLower = String(bin.mimeType || 'application/octet-stream').split(';')[0].trim().toLowerCase() || 'application/octet-stream';
 const isPreviewableMime = /^image\\/(png|jpeg|jpg|webp|gif)$/.test(mimeLower) || mimeLower === 'application/pdf';
 const previewDataUrl = (isPreviewableMime && buffer.length <= 450000)
   ? ('data:' + mimeLower + ';base64,' + buffer.toString('base64'))
   : null;
 return [{
   json: {
-    ...item.json,
+    ...(item && item.json ? item.json : {}),
     sourceFile: bin.fileName || 'unknown',
-    mimeType: rawMime,
+    mimeType: mimeLower,
     fileSize: buffer.length,
     sourceHash,
-    documentTypeHint: item.json.documentType || 'transport_invoice',
+    documentTypeHint: (item && item.json && item.json.documentType) || 'transport_invoice',
     previewDataUrl,
   },
   binary: { data: bin },
@@ -236,7 +251,7 @@ if (!row || !row.typeKey || row.enabled === false) {
 return [{
   json: {
     ...meta,
-    configError: '',
+    configError: meta.configError || '',
     prompt: String(row.prompt || ''),
     schemaObject: row.schema_object,
     requiredFields: row.requiredFields_object,
@@ -284,7 +299,7 @@ const routeMedia = switchCase({
               options: { caseSensitive: false, leftValue: '', typeValidation: 'strict' },
               conditions: [
                 {
-                  leftValue: expr('{{ $binary.data.mimeType }}'),
+                  leftValue: expr('{{ $json.mimeType || "" }}'),
                   operator: { type: 'string', operation: 'startsWith' },
                   rightValue: 'image/',
                 },
@@ -299,7 +314,7 @@ const routeMedia = switchCase({
               options: { caseSensitive: false, leftValue: '', typeValidation: 'strict' },
               conditions: [
                 {
-                  leftValue: expr('{{ $binary.data.mimeType }}'),
+                  leftValue: expr('{{ $json.mimeType || "" }}'),
                   operator: { type: 'string', operation: 'equals' },
                   rightValue: 'application/pdf',
                 },
@@ -319,6 +334,7 @@ const imageInfo = node({
   version: 2,
   config: {
     name: 'Image size',
+    onError: 'continueRegularOutput',
     parameters: {
       operation: 'information',
       dataPropertyName: 'data',
@@ -331,6 +347,7 @@ const upscaleFull = node({
   version: 2,
   config: {
     name: 'Upscale full',
+    onError: 'continueRegularOutput',
     parameters: {
       operation: 'resize',
       dataPropertyName: 'data',
@@ -347,11 +364,12 @@ const cropLeft = node({
   version: 2,
   config: {
     name: 'Crop left columns',
+    onError: 'continueRegularOutput',
     parameters: {
       operation: 'crop',
       dataPropertyName: 'full',
-      width: expr('{{ Math.round($("Image size").first().json.size.width * 2 * 0.62) }}'),
-      height: expr('{{ $("Image size").first().json.size.height * 2 }}'),
+      width: expr('{{ Math.max(1, Math.round(($("Image size").first().json?.size?.width || 1) * 2 * 0.62)) }}'),
+      height: expr('{{ Math.max(1, Math.round(($("Image size").first().json?.size?.height || 1) * 2)) }}'),
       positionX: 0,
       positionY: 0,
       options: { destinationKey: 'left', format: 'png' },
@@ -367,35 +385,60 @@ const buildVisionRequest = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const fullBuffer = await this.helpers.getBinaryDataBuffer(0, 'full');
-const leftBuffer = await this.helpers.getBinaryDataBuffer(0, 'left');
-const imgSize = $('Image size').first().json.size || {};
+      jsCode: `const meta = $('Prompt config').first().json;
+let imgSize = {};
+try { imgSize = $('Image size').first().json.size || {}; } catch (e) { imgSize = {}; }
 const origW = Number(imgSize.width) || 0;
 const origH = Number(imgSize.height) || 0;
-const meta = $('Prompt config').first().json;
+let fullBuffer = null;
+let leftBuffer = null;
+let origBuffer = null;
+try { fullBuffer = await this.helpers.getBinaryDataBuffer(0, 'full'); } catch (e) { fullBuffer = null; }
+try { leftBuffer = await this.helpers.getBinaryDataBuffer(0, 'left'); } catch (e) { leftBuffer = null; }
+try { origBuffer = await this.helpers.getBinaryDataBuffer(0, 'data'); } catch (e) { origBuffer = null; }
+
+const useCrops = Boolean(fullBuffer && leftBuffer && (fullBuffer.length + leftBuffer.length) <= 8000000);
+let contentImages = [];
+let preSteps = [];
+if (useCrops) {
+  contentImages = [
+    { type: 'image_url', image_url: { url: 'data:image/png;base64,' + fullBuffer.toString('base64') } },
+    { type: 'image_url', image_url: { url: 'data:image/png;base64,' + leftBuffer.toString('base64') } },
+  ];
+  preSteps = [
+    'Image size inspected: ' + (origW || '?') + 'x' + (origH || '?') + ' px (' + (meta.fileSize ? Math.max(1, Math.round(meta.fileSize / 1024)) + ' KB' : 'size n/a') + ')',
+    'Upscale full page 200%: ' + (origW ? (origW * 2) + 'x' + (origH * 2) : '?') + ' px PNG (' + Math.max(1, Math.round(fullBuffer.length / 1024)) + ' KB)',
+    'Crop left columns (62% width): ' + (origW ? Math.round(origW * 2 * 0.62) + 'x' + (origH * 2) : '?') + ' px PNG (' + Math.max(1, Math.round(leftBuffer.length / 1024)) + ' KB)',
+    'Sent 2-image multipart vision payload (full + left crop, temperature=0, json_object, thinking=off)',
+  ];
+} else if (origBuffer) {
+  const safeImgMime = /^image\\/(png|jpeg|jpg|webp|gif)$/i.test(String(meta.mimeType || '')) ? String(meta.mimeType).toLowerCase() : 'image/png';
+  contentImages = [
+    { type: 'image_url', image_url: { url: 'data:' + safeImgMime + ';base64,' + origBuffer.toString('base64') } },
+  ];
+  preSteps = [
+    'Skipped 200% PNG crop fallback (' + (fullBuffer ? 'payload >8 MB guard' : 'editImage unavailable') + ') -> sent original ' + safeImgMime + ' (' + Math.max(1, Math.round(origBuffer.length / 1024)) + ' KB) directly to DeepSeek V4.1 Flash',
+  ];
+} else {
+  return [{ json: { ...meta, parseError: 'Image binary buffer missing before vision call', rawText: '' } }];
+}
+
 const pipelineTrace = {
   route: 'image',
   mimeType: meta.mimeType || 'image/*',
   fileSizeBytes: meta.fileSize || null,
   model: 'deepseek-v4.1-flash-1017',
   provider: 'Academic Cloud Chat Completions',
-  preprocessing: [
-    'Image size inspected: ' + (origW || '?') + 'x' + (origH || '?') + ' px (' + (meta.fileSize ? Math.max(1, Math.round(meta.fileSize / 1024)) + ' KB' : 'size n/a') + ')',
-    'Upscale full page 200%: ' + (origW ? (origW * 2) + 'x' + (origH * 2) : '?') + ' px PNG (' + Math.max(1, Math.round(fullBuffer.length / 1024)) + ' KB)',
-    'Crop left columns (62% width): ' + (origW ? Math.round(origW * 2 * 0.62) + 'x' + (origH * 2) : '?') + ' px PNG (' + Math.max(1, Math.round(leftBuffer.length / 1024)) + ' KB)',
-    'Sent 2-image multipart vision payload (full + left crop, temperature=0, json_object, thinking=off)',
-  ],
+  preprocessing: preSteps,
 };
-const prompt = String(meta.prompt || '') + '\\n\\nThe two images show the same document: the first is the full page, the second is a zoomed left-column crop. Use the crop to resolve small text.';
+const prompt = String(meta.prompt || '') + (useCrops
+  ? '\\n\\nThe two images show the same document: the first is the full page, the second is a zoomed left-column crop. Use the crop to resolve small text.'
+  : '');
 const body = {
   model: 'deepseek-v4.1-flash-1017',
   messages: [{
     role: 'user',
-    content: [
-      { type: 'text', text: prompt },
-      { type: 'image_url', image_url: { url: 'data:image/png;base64,' + fullBuffer.toString('base64') } },
-      { type: 'image_url', image_url: { url: 'data:image/png;base64,' + leftBuffer.toString('base64') } },
-    ],
+    content: [{ type: 'text', text: prompt }, ...contentImages],
   }],
   response_format: { type: 'json_object' },
   temperature: 0,
@@ -525,6 +568,9 @@ if (!trace) {
     ],
   };
 }
+if ($json.parseError) {
+  return { json: { meta, trace: meta.pipelineTrace || null, extraction: null, parseError: $json.parseError, rawText: '' } };
+}
 if ($json.error) {
   const errMsg = typeof $json.error === 'string' ? $json.error : ($json.error.message || JSON.stringify($json.error));
   return { json: { meta, trace, extraction: null, parseError: 'Vision extraction failed: ' + errMsg, rawText: JSON.stringify($json).slice(0, 1000) } };
@@ -538,15 +584,26 @@ const raw =
   '';
 let text = String(raw).trim();
 text = text.replace(/^\\x60{3}(?:json)?\\s*/i, '').replace(/\\x60{3}\\s*$/, '').trim();
-const start = text.indexOf('{');
-const end = text.lastIndexOf('}');
-if (start !== -1 && end > start) text = text.slice(start, end + 1);
 let extraction = null;
 let parseError = null;
 if (!text) {
   parseError = 'The vision model returned an empty message. Raw response: ' + JSON.stringify($json).slice(0, 1000);
 } else {
-  try { extraction = JSON.parse(text); } catch (e) { parseError = String(e.message || e); }
+  try {
+    extraction = JSON.parse(text);
+  } catch (e1) {
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      try { extraction = JSON.parse(text.slice(start, end + 1)); } catch (e2) { parseError = String(e2.message || e2); }
+    } else {
+      parseError = String(e1.message || e1);
+    }
+  }
+  if (!parseError && (extraction === null || typeof extraction !== 'object' || Array.isArray(extraction))) {
+    parseError = 'Vision model returned valid JSON but not a JSON object (' + (Array.isArray(extraction) ? 'array' : typeof extraction) + ').';
+    extraction = null;
+  }
 }
 return { json: { meta, trace, extraction, parseError, rawText: text || JSON.stringify($json).slice(0, 1000) } };`,
     },
@@ -563,9 +620,17 @@ const validate = node({
       language: 'javaScript',
       jsCode: `const input = $input.first().json;
 const meta = input.meta || input;
-const extraction = input.extraction || {};
+const extraction = (input.extraction && typeof input.extraction === 'object' && !Array.isArray(input.extraction)) ? input.extraction : {};
 const parseError = input.parseError || null;
 
+const strOrNull = (v) => {
+  if (typeof v === 'string') {
+    const t = v.trim();
+    return t || null;
+  }
+  if (typeof v === 'number' && isFinite(v)) return String(v);
+  return null;
+};
 const num = (v) => {
   if (typeof v === 'number' && isFinite(v)) return v;
   if (typeof v === 'string' && v.trim() !== '') {
@@ -575,15 +640,34 @@ const num = (v) => {
     } else {
       s = s.replace(/,/g, '');
     }
+    if (!/[0-9]/.test(s)) return null;
     const n = Number(s);
     if (isFinite(n)) return n;
   }
   return null;
 };
 const numOrNull = (v) => { const n = num(v); return n === null ? null : n; };
-const normCity = (v) => {
+const isValidIso = (iso) => {
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(iso)) return false;
+  const d = new Date(iso + 'T12:00:00Z');
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso;
+};
+const normDate = (v) => {
   if (!v) return null;
-  let s = String(v).split('/')[0].trim();
+  const s = String(v).trim();
+  let iso = null;
+  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) iso = s;
+  else if (/^\\d{6}$/.test(s)) iso = '20' + s.slice(0, 2) + '-' + s.slice(2, 4) + '-' + s.slice(4, 6);
+  else {
+    const dmy = s.match(/^(\\d{1,2})[./-](\\d{1,2})[./-](\\d{4})$/);
+    if (dmy) iso = dmy[3] + '-' + dmy[2].padStart(2, '0') + '-' + dmy[1].padStart(2, '0');
+  }
+  return (iso && isValidIso(iso)) ? iso : null;
+};
+const normCity = (v) => {
+  const str = strOrNull(v);
+  if (!str) return null;
+  let s = str.split('/')[0].trim();
   s = s.replace(/^(Matmissionen|Matmission|Matcentralen|Stockholms Stadsmission)\\s+/i, '').trim();
   s = s.replace(/\\s+(Stadsmissionen|Stadsmission|Matmissionen|Matmission|Matcentralen).*$/i, '').trim();
   if (/^trollhättans$/i.test(s)) s = 'Trollhättan';
@@ -591,15 +675,6 @@ const normCity = (v) => {
     s = s.split(/([\\s-]+)/).map(p => (/^[A-ZÅÄÖ]+$/.test(p) ? p.charAt(0).toUpperCase() + p.slice(1).toLowerCase() : p)).join('');
   }
   return s || null;
-};
-const normDate = (v) => {
-  if (!v) return null;
-  const s = String(v).trim();
-  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) return s;
-  if (/^\\d{6}$/.test(s)) return '20' + s.slice(0, 2) + '-' + s.slice(2, 4) + '-' + s.slice(4, 6);
-  const dmy = s.match(/^(\\d{1,2})[./-](\\d{1,2})[./-](\\d{4})$/);
-  if (dmy) return dmy[3] + '-' + dmy[2].padStart(2, '0') + '-' + dmy[1].padStart(2, '0');
-  return null;
 };
 const fromRef = (ref) => {
   if (!ref) return null;
@@ -694,11 +769,13 @@ const pipelineAudit = {
   ],
 };
 
-if (meta.configError === 'UNKNOWN_DOCUMENT_TYPE') {
+if (meta.configError === 'UNKNOWN_DOCUMENT_TYPE' || meta.configError === 'MISSING_FILE') {
   const flags = [];
-  flag(flags, 'UNKNOWN_DOCUMENT_TYPE', 'error', 'documentType',
-    'Unknown or unconfigured document type "' + (meta.documentType || 'unknown') + '" for ' + (meta.sourceFile || 'the document') + '.',
-    meta.documentType || null);
+  const errCode = meta.configError === 'MISSING_FILE' ? 'EXTRACTION_PARSE_FAILED' : 'UNKNOWN_DOCUMENT_TYPE';
+  const errMsg = meta.configError === 'MISSING_FILE'
+    ? 'No file uploaded: ensure the multipart form uses field name "field-0" (or attaches a PNG/JPG/PDF binary).'
+    : ('Unknown or unconfigured document type "' + (meta.documentType || 'unknown') + '" for ' + (meta.sourceFile || 'the document') + '.');
+  flag(flags, errCode, 'error', 'documentType', errMsg, meta.documentType || null);
   return [{ json: {
     documentRow: {
       documentId,
@@ -760,8 +837,8 @@ const documentConfidence = numOrNull(extraction.documentConfidence);
 const lowConfidence = documentConfidence !== null && documentConfidence < confidenceThreshold;
 
 if (documentType === 'energy_bill') {
-  const issuer = extraction.issuer || extraction.supplier || null;
-  const invoiceNumber = extraction.invoiceNumber || null;
+  const issuer = strOrNull(extraction.issuer || extraction.supplier);
+  const invoiceNumber = strOrNull(extraction.invoiceNumber);
   const invoiceDate = normDate(extraction.invoiceDate);
   const currency = extraction.currency ? String(extraction.currency).trim().toUpperCase() : null;
   const printedTotalExVat = numOrNull(extraction.printedTotalExVat ?? extraction.amountExVat);
@@ -817,8 +894,8 @@ if (documentType === 'energy_bill') {
   } }];
 }
 
-const invoiceNumber = extraction.invoiceNumber || null;
-const issuer = extraction.issuer || null;
+const invoiceNumber = strOrNull(extraction.invoiceNumber);
+const issuer = strOrNull(extraction.issuer);
 const invoiceDate = normDate(extraction.invoiceDate);
 const currency = extraction.currency ? String(extraction.currency).trim().toUpperCase() : null;
 const printedTotalExVat = numOrNull(extraction.printedTotalExVat);
@@ -840,12 +917,12 @@ if (currency && currency !== 'SEK') flag(docFlags, 'CURRENCY_MISMATCH', 'error',
 if (lowConfidence) flag(docFlags, 'LOW_CONFIDENCE', 'warning', 'confidence',
   'Invoice ' + (invoiceNumber || meta.sourceFile || '') + ' extraction confidence (' + documentConfidence + ') is below threshold ' + confidenceThreshold + '.', null);
 
-const rawShipments = Array.isArray(extraction.shipments) ? extraction.shipments : [];
+const rawShipments = (Array.isArray(extraction.shipments) ? extraction.shipments : []).filter(s => s && typeof s === 'object' && !Array.isArray(s));
 const shipmentRows = rawShipments.map((s, idx) => {
   const sFlags = [];
-  const shipmentId = s.shipmentId || null;
+  const shipmentId = strOrNull(s.shipmentId);
   const shipmentDate = normDate(s.shipmentDate);
-  const rawCompany = s.company ? String(s.company).trim() : null;
+  const rawCompany = strOrNull(s.company);
   const company = (rawCompany && /matmission|stadsmission|matcentralen/i.test(rawCompany)) ? null : rawCompany;
   let fromCity = normCity(s.fromCity) || fromRef(s.reference);
   const toCity = normCity(s.toCity);
@@ -874,8 +951,8 @@ const shipmentRows = rawShipments.map((s, idx) => {
       'Shipment ' + (idx + 1) + ': extracted origin "' + fromCity + '" contradicts the printed evidence "' + s.evidence.fromTo + '"; using "' + candidate + '".', s.evidence.fromTo);
     fromCity = candidate;
   }
-  const bookedAt = s.bookedAt || issuer || null;
-  const haulageContractor = s.haulageContractor || null;
+  const bookedAt = strOrNull(s.bookedAt) || issuer || null;
+  const haulageContractor = strOrNull(s.haulageContractor);
   const pallets = numOrNull(s.pallets);
   const unit = s.unit ? String(s.unit).trim() : null;
   const grossWeightKg = numOrNull(s.grossWeightKg);
@@ -968,7 +1045,7 @@ const shipmentRows = rawShipments.map((s, idx) => {
   return {
     documentId, shipmentKey, shipmentId, shipmentDate, company, fromCity, toCity, bookedAt, haulageContractor,
     pallets, grossWeightKg, haulingWeightKg, priceExVat, priceIncVat, vatRate, pricePerPalletExVat, pricePerKgExVat,
-    reference: s.reference || null, service: s.service || null, temperature: s.temperature || null,
+    reference: strOrNull(s.reference), service: strOrNull(s.service), temperature: strOrNull(s.temperature),
     volumeM3: numOrNull(s.volumeM3), co2Kg: numOrNull(s.co2Kg), confidence: numOrNull(s.confidence) || 0,
     status: needsReview(sFlags) ? 'needs_review' : 'accepted',
     flags: sFlags,
@@ -1056,7 +1133,8 @@ const checkExisting = node({
       language: 'javaScript',
       jsCode: `const doc = $('Validate and build rows').first().json.documentRow;
 const matches = $input.all().map(i => i.json).filter(r => r && r.id && r.status !== 'failed');
-const dup = (doc.status !== 'failed' && matches.length > 0) ? matches[0] : null;
+const nonDup = matches.filter(r => r.status !== 'duplicate');
+const dup = (doc.status !== 'failed' && matches.length > 0) ? (nonDup[0] || matches[0]) : null;
 return [{ json: { isDuplicate: Boolean(dup), matchedId: dup ? dup.id : null, matchedDocumentId: dup ? dup.documentId : null } }];`,
     },
   },

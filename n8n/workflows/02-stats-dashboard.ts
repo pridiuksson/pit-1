@@ -73,6 +73,7 @@ function numOrNull(v) {
     } else {
       s = s.replace(/,/g, '');
     }
+    if (!/[0-9]/.test(s)) return null;
     var n = Number(s);
     if (isFinite(n)) return n;
   }
@@ -85,16 +86,21 @@ function round4(n) {
   return Math.round(n * 10000) / 10000;
 }
 function parseFlags(val) {
-  if (Array.isArray(val)) return val;
-  if (typeof val === 'string' && val.trim() !== '') {
+  var arr = [];
+  if (Array.isArray(val)) arr = val;
+  else if (typeof val === 'string' && val.trim() !== '') {
     try {
       var parsed = JSON.parse(val);
-      return Array.isArray(parsed) ? parsed : [];
+      if (Array.isArray(parsed)) arr = parsed;
     } catch (e) {
-      return [];
+      arr = [];
     }
   }
-  return [];
+  var clean = [];
+  for (var pfi = 0; pfi < arr.length; pfi++) {
+    if (arr[pfi] && typeof arr[pfi] === 'object' && !Array.isArray(arr[pfi])) clean.push(arr[pfi]);
+  }
+  return clean;
 }
 function parseObj(val) {
   if (val && typeof val === 'object' && !Array.isArray(val)) return val;
@@ -421,12 +427,21 @@ function resolveDocPreview(doc) {
   var rEx = parseObj(doc.rawExtraction_object);
   var pUrl = (rEx && rEx._pipeline && isSafePreviewDataUrl(rEx._pipeline.previewDataUrl)) ? rEx._pipeline.previewDataUrl : null;
   if (!pUrl && doc.status === 'duplicate') {
-    var canonId = (rEx && rEx._pipeline && rEx._pipeline.duplicateMatch && rEx._pipeline.duplicateMatch.matchedDocumentId)
-      ? rEx._pipeline.duplicateMatch.matchedDocumentId
-      : String(doc.documentId || '').split('-dup-')[0];
-    if (canonId && allDocsById[canonId]) {
-      var cEx = parseObj(allDocsById[canonId].rawExtraction_object);
-      if (cEx && cEx._pipeline && isSafePreviewDataUrl(cEx._pipeline.previewDataUrl)) pUrl = cEx._pipeline.previewDataUrl;
+    var candidates = [];
+    if (rEx && rEx._pipeline && rEx._pipeline.duplicateMatch && rEx._pipeline.duplicateMatch.matchedDocumentId) {
+      candidates.push(rEx._pipeline.duplicateMatch.matchedDocumentId);
+      candidates.push(String(rEx._pipeline.duplicateMatch.matchedDocumentId).split('-dup-')[0]);
+    }
+    candidates.push(String(doc.documentId || '').split('-dup-')[0]);
+    for (var ci = 0; ci < candidates.length; ci++) {
+      var cid = candidates[ci];
+      if (cid && allDocsById[cid]) {
+        var cEx = parseObj(allDocsById[cid].rawExtraction_object);
+        if (cEx && cEx._pipeline && isSafePreviewDataUrl(cEx._pipeline.previewDataUrl)) {
+          pUrl = cEx._pipeline.previewDataUrl;
+          break;
+        }
+      }
     }
   }
   return pUrl;
@@ -466,8 +481,9 @@ if (docViewId) {
     var vIsPdf = vPreview && /^data:application\\/pdf/i.test(vPreview);
     var vBody = '';
     if (vPreview && vIsPdf) {
-      vBody = '<object data="' + vPreview + '" type="application/pdf" style="width:100%;height:78vh;border:1px solid #d9e2ec;border-radius:8px;background:#fff">' +
-        '<p>PDF inline view unavailable in this browser. <a href="' + vPreview + '" download="' + escHtml(vDoc.sourceFile || 'document.pdf') + '">Download PDF</a></p></object>';
+      vBody = '<div class="no-prev"><h3 style="margin:0 0 8px;color:#102a43">PDF Document Stored</h3>' +
+        '<p style="margin:0 0 14px">Inline PDF plugin previews are disabled inside strict browser security sandboxes. Click below to download or open the original PDF locally.</p>' +
+        '<a class="btn btn-primary" href="' + vPreview + '" download="' + escHtml(vDoc.sourceFile || 'document.pdf') + '">Download PDF Document</a></div>';
     } else if (vPreview) {
       vBody = '<div class="img-wrap"><img src="' + vPreview + '" alt="' + escHtml(vDoc.sourceFile || 'Document preview') + '"></div>';
     } else {
@@ -1326,12 +1342,12 @@ function buildDocAuditLog(doc, docShips) {
   };
 }
 
-var shipsByDocId = Object.create(null);
-for (var lsi = 0; lsi < scopedShipments.length; lsi++) {
-  var lsh = scopedShipments[lsi];
+var allShipsByDocId = Object.create(null);
+for (var lsi = 0; lsi < allShipments.length; lsi++) {
+  var lsh = allShipments[lsi];
   if (!lsh || lsh.status === 'duplicate' || !lsh.documentId) continue;
-  if (!shipsByDocId[lsh.documentId]) shipsByDocId[lsh.documentId] = [];
-  shipsByDocId[lsh.documentId].push(lsh);
+  if (!allShipsByDocId[lsh.documentId]) allShipsByDocId[lsh.documentId] = [];
+  allShipsByDocId[lsh.documentId].push(lsh);
 }
 var docsForLog = scopedDocs.slice().sort(function (a, b) {
   var ta = Date.parse(a.updatedAt || a.createdAt || '') || 0;
@@ -1344,13 +1360,21 @@ var docsForLog = scopedDocs.slice().sort(function (a, b) {
 var recentDocumentLogs = [];
 for (var rli = 0; rli < Math.min(50, docsForLog.length); rli++) {
   var ldoc = docsForLog[rli];
-  var matchedShips = shipsByDocId[ldoc.documentId] || [];
+  var matchedShips = allShipsByDocId[ldoc.documentId] || [];
   if (!matchedShips.length && ldoc.status === 'duplicate') {
     var lRaw = parseObj(ldoc.rawExtraction_object);
-    var canonicalId = (lRaw && lRaw._pipeline && lRaw._pipeline.duplicateMatch && lRaw._pipeline.duplicateMatch.matchedDocumentId)
-      ? lRaw._pipeline.duplicateMatch.matchedDocumentId
-      : String(ldoc.documentId || '').split('-dup-')[0];
-    if (canonicalId && shipsByDocId[canonicalId]) matchedShips = shipsByDocId[canonicalId];
+    var shipCand = [];
+    if (lRaw && lRaw._pipeline && lRaw._pipeline.duplicateMatch && lRaw._pipeline.duplicateMatch.matchedDocumentId) {
+      shipCand.push(lRaw._pipeline.duplicateMatch.matchedDocumentId);
+      shipCand.push(String(lRaw._pipeline.duplicateMatch.matchedDocumentId).split('-dup-')[0]);
+    }
+    shipCand.push(String(ldoc.documentId || '').split('-dup-')[0]);
+    for (var sci = 0; sci < shipCand.length; sci++) {
+      if (shipCand[sci] && allShipsByDocId[shipCand[sci]]) {
+        matchedShips = allShipsByDocId[shipCand[sci]];
+        break;
+      }
+    }
   }
   recentDocumentLogs.push(buildDocAuditLog(ldoc, matchedShips));
 }
@@ -1466,7 +1490,13 @@ var batchQuery = batchId ? ('&batchId=' + encodeURIComponent(batchId)) : '';
 var jsonUrl = '?format=json' + batchQuery;
 var csvUrl = '?format=csv' + batchQuery;
 var intakeUrl = 'https://matmissionen.app.n8n.cloud/form/matmissionen-intake';
-var initialDocTotal = nonDupDocs.length + duplicateDocuments;
+var initialDocTotal = allDocs.length;
+var initialDupCount = 0;
+var initialFailCount = 0;
+for (var igi = 0; igi < allDocs.length; igi++) {
+  if (allDocs[igi].status === 'duplicate') initialDupCount++;
+  else if (allDocs[igi].status === 'failed') initialFailCount++;
+}
 
 function renderKpiCard(label, value, sub) {
   return '<div class="card"><div class="card-label">' + escHtml(label) + '</div>' +
@@ -1650,8 +1680,8 @@ var modalScript = '<script>(function(){' +
   'var OPENAPI_URL=' + safeJsonForScript(statsBaseUrl + '?format=openapi') + ';' +
   'var RECENT_LOGS=' + safeJsonForScript(recentDocumentLogs) + ';' +
   'var BASE_TOTAL=' + String(initialDocTotal) + ';' +
-  'var BASE_DUPS=' + String(duplicateDocuments) + ';' +
-  'var BASE_FAILED=' + String(failedDocuments) + ';' +
+  'var BASE_DUPS=' + String(initialDupCount) + ';' +
+  'var BASE_FAILED=' + String(initialFailCount) + ';' +
   'var modal=document.getElementById("upload-modal");' +
   'var logModal=document.getElementById("log-modal");' +
   'var apiModal=document.getElementById("api-modal");' +
@@ -1670,7 +1700,7 @@ var modalScript = '<script>(function(){' +
   'var submitBtn=document.getElementById("upload-submit");' +
   'var statusEl=document.getElementById("upload-status");' +
   'var refreshEl=document.getElementById("upload-refresh");' +
-  'var busy=false;var pollTimer=null;var previewCache={};' +
+  'var busy=false;var pollTimer=null;var pollGen=0;var previewCache={};' +
   'function el(tag,cls,txt){var n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined&&txt!==null)n.textContent=String(txt);return n;}' +
   'function renderPreviewThumb(d,slot){' +
     'slot.textContent="";' +
@@ -1806,7 +1836,7 @@ var modalScript = '<script>(function(){' +
       'apiCopyStatus.textContent=ok?(label+" copied to clipboard!"):("Auto-copy blocked — copy manually: "+text.slice(0,120)+(text.length>120?"...":""));' +
       'apiCopyStatus.hidden=false;' +
     '}' +
-    'function legacyCopy(){' +
+    'function legacyCopySync(){' +
       'try{' +
         'var ta=document.createElement("textarea");' +
         'ta.value=text;ta.setAttribute("readonly","");' +
@@ -1814,18 +1844,22 @@ var modalScript = '<script>(function(){' +
         'document.body.appendChild(ta);ta.focus();ta.select();' +
         'var ok=document.execCommand("copy");' +
         'document.body.removeChild(ta);' +
-        'if(!ok&&apiPromptBox&&text===apiPromptBox.value){apiPromptBox.focus();apiPromptBox.select();}' +
-        'done(ok);' +
-      '}catch(e){done(false);}' +
+        'return Boolean(ok);' +
+      '}catch(e){return false;}' +
     '}' +
+    'if(legacyCopySync()){done(true);return;}' +
     'if(navigator.clipboard&&navigator.clipboard.writeText){' +
-      'navigator.clipboard.writeText(text).then(function(){done(true);}).catch(legacyCopy);' +
+      'navigator.clipboard.writeText(text).then(function(){done(true);}).catch(function(){' +
+        'if(apiPromptBox&&text===apiPromptBox.value){apiPromptBox.focus();apiPromptBox.select();}' +
+        'done(false);' +
+      '});' +
     '}else{' +
-      'legacyCopy();' +
+      'if(apiPromptBox&&text===apiPromptBox.value){apiPromptBox.focus();apiPromptBox.select();}' +
+      'done(false);' +
     '}' +
   '}' +
   'function openModal(){if(logModal)logModal.hidden=true;if(apiModal)apiModal.hidden=true;modal.hidden=false;setStatus("","");if(refreshEl)refreshEl.hidden=true;if(fileInput)fileInput.focus();}' +
-  'function closeModal(){if(busy)return;modal.hidden=true;if(pollTimer){clearTimeout(pollTimer);pollTimer=null;}}' +
+  'function closeModal(){pollGen++;if(pollTimer){clearTimeout(pollTimer);pollTimer=null;}busy=false;if(submitBtn)submitBtn.disabled=false;modal.hidden=true;}' +
   'function openLogModal(tab){if(!logModal)return;modal.hidden=true;if(apiModal)apiModal.hidden=true;switchLogTab(tab||"doc");renderLog(logSelect?Number(logSelect.value)||0:0);logModal.hidden=false;}' +
   'function closeLogModal(){if(logModal)logModal.hidden=true;}' +
   'function openApiModal(){if(!apiModal)return;modal.hidden=true;if(logModal)logModal.hidden=true;if(apiCopyStatus)apiCopyStatus.hidden=true;apiModal.hidden=false;}' +
@@ -1851,15 +1885,20 @@ var modalScript = '<script>(function(){' +
     'if(fileLabel)fileLabel.textContent=f?(f.name+" ("+Math.max(1,Math.round(f.size/1024))+" KB)"):"Choose a carrier invoice or energy bill";' +
   '});}' +
   'function detectFields(){' +
+    'var DQ=String.fromCharCode(34);var SQ=String.fromCharCode(39);' +
     'return fetch(INTAKE_URL).then(function(r){return r.ok?r.text():"";}).then(function(h){' +
       'if(h&&h.indexOf("field-0")!==-1)return{fileField:"field-0",typeField:"field-1"};' +
-      'return{fileField:"data",typeField:"documentType"};' +
+      'if(h&&(h.indexOf("name="+DQ+"data"+DQ)!==-1||h.indexOf("name="+SQ+"data"+SQ)!==-1))return{fileField:"data",typeField:"documentType"};' +
+      'return{fileField:"field-0",typeField:"field-1"};' +
     '}).catch(function(){return{fileField:"field-0",typeField:"field-1"};});' +
   '}' +
-  'function pollStats(attempt){' +
+  'function pollStats(attempt,gen){' +
+    'if(gen!==pollGen)return;' +
     'if(attempt>30){busy=false;submitBtn.disabled=false;setStatus("Still processing in background. Click Refresh Dashboard Now to check results.","warn");if(refreshEl)refreshEl.hidden=false;return;}' +
     'pollTimer=setTimeout(function(){' +
+      'if(gen!==pollGen)return;' +
       'fetch(JSON_URL,{cache:"no-store"}).then(function(r){return r.json();}).then(function(d){' +
+        'if(gen!==pollGen)return;' +
         'var curTotal=(Number(d.allNonDuplicateDocuments)||0)+(Number(d.duplicateDocuments)||0);' +
         'var curDups=Number(d.duplicateDocuments)||0;' +
         'var curFailed=Number(d.failedDocuments)||0;' +
@@ -1871,11 +1910,11 @@ var modalScript = '<script>(function(){' +
           'if(curFailed>BASE_FAILED){msg="Document failed extraction or validation. Opening log...";cls="err";settleMs=500;}' +
           'else if(curDups>BASE_DUPS){msg="Duplicate detected — audit row logged without changing KPIs. Opening log...";cls="warn";settleMs=500;}' +
           'setStatus(msg,cls);' +
-          'setTimeout(function(){window.location.href=STATS_URL+"?showLog=1";},settleMs);' +
+          'setTimeout(function(){if(gen===pollGen)window.location.href=STATS_URL+"?showLog=1";},settleMs);' +
           'return;' +
         '}' +
-        'pollStats(attempt+1);' +
-      '}).catch(function(){pollStats(attempt+1);});' +
+        'pollStats(attempt+1,gen);' +
+      '}).catch(function(){pollStats(attempt+1,gen);});' +
     '},2500);' +
   '}' +
   'if(form){form.addEventListener("submit",function(e){' +
@@ -1883,12 +1922,13 @@ var modalScript = '<script>(function(){' +
     'if(busy)return;' +
     'var f=fileInput&&fileInput.files&&fileInput.files[0];' +
     'if(!f){setStatus("Please choose a PNG, JPG, or PDF file first.","err");return;}' +
-    'busy=true;submitBtn.disabled=true;if(refreshEl)refreshEl.hidden=true;' +
+    'busy=true;submitBtn.disabled=true;pollGen++;var myGen=pollGen;if(refreshEl)refreshEl.hidden=true;' +
     'setStatus("Uploading file to Matmissionen pipeline...","info");' +
     'Promise.all([' +
       'detectFields(),' +
       'fetch(JSON_URL,{cache:"no-store"}).then(function(r){return r.json();}).catch(function(){return null;})' +
     ']).then(function(pair){' +
+      'if(myGen!==pollGen)return;' +
       'var fields=pair[0];var snap=pair[1];' +
       'if(snap){BASE_TOTAL=(Number(snap.allNonDuplicateDocuments)||0)+(Number(snap.duplicateDocuments)||0);BASE_DUPS=Number(snap.duplicateDocuments)||0;BASE_FAILED=Number(snap.failedDocuments)||0;}' +
       'var fd=new FormData();' +
@@ -1896,10 +1936,12 @@ var modalScript = '<script>(function(){' +
       'fd.append(fields.typeField,typeSelect?typeSelect.value:"transport_invoice");' +
       'return fetch(INTAKE_URL,{method:"POST",body:fd});' +
     '}).then(function(res){' +
+      'if(!res||myGen!==pollGen)return;' +
       'if(!res.ok)throw new Error("HTTP "+res.status);' +
       'setStatus("Received! AI is reading printed values & running trust checks (usually 5–15s)...","info");' +
-      'pollStats(0);' +
+      'pollStats(0,myGen);' +
     '}).catch(function(err){' +
+      'if(myGen!==pollGen)return;' +
       'busy=false;submitBtn.disabled=false;' +
       'setStatus("Upload failed: "+(err&&err.message?err.message:"network error"),"err");' +
     '});' +
