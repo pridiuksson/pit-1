@@ -1,0 +1,1081 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Matmissionen · The document trust pipeline</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap">
+<style>
+:root{
+  --bg:#fbfbfa; --surface:#ffffff; --sunk:#f1f2f1;
+  --fg:#12120f; --fg2:#555348; --muted:#6e6c60;
+  --line:rgba(18,18,15,.12); --line2:rgba(18,18,15,.28);
+  --brand:#242759; --door:#434799; --door-bg:#eef1ff;
+  --know:#2d602e; --know-bg:#e6f0e5;
+  --build:#54438f; --build-bg:#ece9fb;
+  --human:#7c4100; --human-bg:#fbead9;
+  --danger:#9b2c2c; --danger-bg:#fdecec;
+  --sans:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
+  --serif:"Source Serif 4",ui-serif,Georgia,serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#121111; --surface:#201f1f; --sunk:#2f2d2c;
+  --fg:#ffffff; --fg2:#d2d1cf; --muted:#a09e9c;
+  --line:rgba(187,183,176,.18); --line2:rgba(187,183,176,.4);
+  --brand:#a8b2f4; --door:#a8b2f4; --door-bg:#242759;
+  --know:#9dc49c; --know-bg:#1c2f1d;
+  --build:#b7aeeb; --build-bg:#2c2450;
+  --human:#eaa773; --human-bg:#3a2409;
+  --danger:#f0a3a3; --danger-bg:#3d1717; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#121111; --surface:#201f1f; --sunk:#2f2d2c;
+  --fg:#ffffff; --fg2:#d2d1cf; --muted:#a09e9c;
+  --line:rgba(187,183,176,.18); --line2:rgba(187,183,176,.4);
+  --brand:#a8b2f4; --door:#a8b2f4; --door-bg:#242759;
+  --know:#9dc49c; --know-bg:#1c2f1d;
+  --build:#b7aeeb; --build-bg:#2c2450;
+  --human:#eaa773; --human-bg:#3a2409;
+  --danger:#f0a3a3; --danger-bg:#3d1717; color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+/* Flex items default to min-width:auto, which lets one wide child (map,
+rules table, pre, grids) stretch every stretched sibling and blow out the
+page on narrow screens. Contain them; scroll containers handle overflow. */
+header>*,section>*,.tabpanel>*,figure,.mapbox,.col,.invblock,pre,.facts,.statgrid,.tablegrid,.stategrid,.chart,.tablecard,.statecard{min-width:0}
+img,svg,pre,.mapbox,.rules,.tblwrap{max-width:100%}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:16px;line-height:1.55;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1120px;margin:0 auto;padding:40px 20px 72px;display:flex;flex-direction:column;gap:64px}
+.col{max-width:70ch;display:flex;flex-direction:column;gap:10px}
+header{display:flex;flex-direction:column;gap:16px}
+.topline{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.eyebrow{font-size:.75rem;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:600}
+h1{font-family:var(--serif);font-weight:600;font-size:clamp(2rem,4.6vw,3.1rem);line-height:1.08;margin:0;text-wrap:balance;letter-spacing:-.01em;max-width:22ch}
+h2{font-family:var(--serif);font-weight:600;font-size:1.7rem;line-height:1.2;margin:0;text-wrap:balance}
+h3{font-size:1.02rem;font-weight:600;margin:0}
+p{margin:0}
+.lede{font-size:1.15rem;color:var(--fg2);max-width:66ch}
+.soft{color:var(--fg2)}
+section{display:flex;flex-direction:column;gap:22px}
+section.rule{border-top:1px solid var(--line2);padding-top:34px}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));border-top:1px solid var(--line2);border-bottom:1px solid var(--line);margin-top:4px}
+.fact{padding:16px 18px 16px 0;display:flex;flex-direction:column;gap:2px}
+.fact b{font-family:var(--serif);font-size:1.9rem;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
+.fact span{font-size:.86rem;color:var(--fg2)}
+.since{font-size:.8rem;color:var(--muted)}
+.theme{font:inherit;font-size:.8rem;font-weight:500;background:var(--surface);color:var(--fg2);border:1px solid var(--line2);border-radius:999px;padding:6px 13px;cursor:pointer}
+.theme:hover{color:var(--fg);border-color:var(--fg)}
+.theme:focus-visible,.tab:focus-visible,.chip:focus-visible,.pick:focus-visible,.node:focus-visible{outline:2px solid var(--door);outline-offset:3px}
+.tabs{display:flex;gap:4px 22px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:0}
+.tab{font:inherit;font-size:.9rem;font-weight:500;background:none;border:0;border-bottom:2px solid transparent;padding:8px 0 10px;margin-bottom:-1px;color:var(--muted);cursor:pointer}
+.tab:hover{color:var(--fg)}
+.tab[aria-selected="true"]{color:var(--fg);border-bottom-color:var(--brand)}
+.tabpanel{display:flex;flex-direction:column;gap:18px;padding-top:18px;animation:fade .18s ease-out}
+@keyframes fade{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+.statgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.stat{background:var(--surface);padding:18px 20px;display:flex;flex-direction:column;gap:3px}
+.stat b{font-family:var(--serif);font-size:1.65rem;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
+.stat span{font-size:.84rem;color:var(--fg2)}
+.stat small{font-size:.78rem;color:var(--muted)}
+.pillrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pill{font-size:.78rem;font-weight:500;border:1px solid var(--line2);border-radius:999px;padding:4px 10px;color:var(--fg2);background:var(--surface)}
+.pill.k{color:var(--know);border-color:var(--know);background:var(--know-bg)}
+.pill.b{color:var(--build);border-color:var(--build);background:var(--build-bg)}
+.pill.h{color:var(--human);border-color:var(--human);background:var(--human-bg)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{font:inherit;font-size:.875rem;padding:7px 14px;border-radius:999px;border:1px solid var(--line2);background:var(--surface);color:var(--fg);cursor:pointer}
+.chip:hover{border-color:var(--fg)}
+.chip[aria-pressed="true"]{background:var(--brand);border-color:var(--brand);color:var(--bg)}
+.mapbox{background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow-x:auto}
+.mapbox svg{display:block;width:100%;min-width:900px;height:auto}
+figure{margin:0;display:flex;flex-direction:column;gap:10px}
+figcaption{font-size:.875rem;color:var(--muted);max-width:86ch}
+svg text{font-family:var(--sans);fill:var(--fg)}
+.t-title{font-size:13.5px;font-weight:600}
+.t-sub{font-size:11px;fill:var(--fg2)}
+.t-edge{font-size:10.5px;fill:var(--muted)}
+.t-zone{font-size:10.5px;font-weight:600;letter-spacing:.09em;fill:var(--muted)}
+.node{cursor:default}
+svg rect{stroke-width:1.25}
+.node rect{transition:stroke-width .12s,opacity .15s}
+.node.sel rect{stroke-width:2.5}
+.node.dim{opacity:.28}
+rect.zone{fill:none;stroke:var(--line2);stroke-dasharray:5 5;stroke-width:1}
+.n-person rect{fill:var(--sunk);stroke:var(--line2)}
+.n-ask rect{fill:var(--door-bg);stroke:var(--door)}
+.n-build rect{fill:var(--build-bg);stroke:var(--build)}
+.n-store rect{fill:var(--know-bg);stroke:var(--know)}
+.n-llm rect{fill:var(--human-bg);stroke:var(--human)}
+.n-out rect{fill:var(--surface);stroke:var(--fg)}
+.n-repo rect{fill:none;stroke:var(--line2);stroke-dasharray:4 4}
+.edge{fill:none;stroke:var(--fg2);stroke-width:1.4;transition:opacity .15s,stroke .15s,stroke-width .15s}
+.edge.dash{stroke-dasharray:4 4}
+.edge.active{stroke:var(--brand);stroke-width:2.1}
+.edge.dim{opacity:.18}
+.mapnote{font-size:.9rem;color:var(--fg2);min-height:3.2em;max-width:82ch;border-left:2px solid var(--brand);padding-left:14px}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:.78rem;color:var(--muted);align-items:center}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.lg-k{background:var(--know-bg);border:1px solid var(--know)}
+.lg-h{background:var(--human-bg);border:1px solid var(--human)}
+.lg-d{background:var(--door-bg);border:1px solid var(--door)}
+.steps{display:flex;flex-direction:column;border-top:1px solid var(--line2)}
+.step{display:grid;grid-template-columns:34px 96px minmax(0,1fr);gap:16px;padding:14px 0;border-bottom:1px solid var(--line);align-items:baseline}
+.step .n{font-family:var(--mono);font-size:.8rem;color:var(--muted);font-variant-numeric:tabular-nums}
+.who{font-size:.72rem;font-weight:600;padding:2px 9px;border-radius:999px;justify-self:start;border:1px solid;white-space:nowrap}
+.w-h{color:var(--human);background:var(--human-bg);border-color:var(--human)}
+.w-n{color:var(--door);background:var(--door-bg);border-color:var(--door)}
+.w-m{color:var(--build);background:var(--build-bg);border-color:var(--build)}
+.w-c{color:var(--know);background:var(--know-bg);border-color:var(--know)}
+.w-d{color:var(--fg2);background:var(--sunk);border-color:var(--line2)}
+.step p{color:var(--fg2)}
+.step p b{color:var(--fg);font-weight:600}
+.three{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0 36px}
+.three>div{min-width:0;display:flex;flex-direction:column;gap:10px;padding:16px 0;border-top:1px solid var(--line2)}
+.three ul{margin:0;padding-left:1.1em;display:flex;flex-direction:column;gap:7px;color:var(--fg2);font-size:.94rem}
+.three li b{color:var(--fg);font-weight:600}
+.picker{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+.pick{font:inherit;text-align:left;background:var(--surface);border:1px solid var(--line2);border-radius:10px;padding:14px 16px;cursor:pointer;display:flex;flex-direction:column;gap:5px}
+.pick:hover{border-color:var(--fg)}
+.pick[aria-pressed="true"]{border-color:var(--brand);box-shadow:inset 0 0 0 1px var(--brand)}
+.pick .k{font-size:.72rem;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.pick .t{font-weight:600;font-size:.95rem}
+.pick .m{font-size:.8rem;color:var(--fg2)}
+.status{font-size:.72rem;font-weight:600;border-radius:999px;padding:2px 9px;border:1px solid;display:inline-block;white-space:nowrap}
+.s-ok{color:var(--know);background:var(--know-bg);border-color:var(--know)}
+.s-review{color:var(--human);background:var(--human-bg);border-color:var(--human)}
+.s-dup{color:var(--build);background:var(--build-bg);border-color:var(--build)}
+.s-fail{color:var(--danger);background:var(--danger-bg);border-color:var(--danger)}
+.invgrid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:24px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:20px}
+.invblock{min-width:0;display:flex;flex-direction:column;gap:10px}
+.invhead{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.invhead h3{font-family:var(--serif);font-size:1.2rem;font-weight:600}
+.mini{width:100%;border-collapse:collapse;font-size:.84rem;font-variant-numeric:tabular-nums}
+.mini th,.mini td{text-align:left;padding:7px 10px 7px 0;border-bottom:1px solid var(--line);white-space:nowrap}
+.mini th{font-size:.7rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.mini td.n,.mini th.n{text-align:right}
+.mini tbody tr:last-child td{border-bottom:0}
+.flaglist{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none}
+.flag{display:grid;grid-template-columns:200px minmax(0,1fr);gap:9px;align-items:baseline;font-size:.84rem;color:var(--fg2)}
+.code{font-family:var(--mono);font-size:.72rem;background:var(--sunk);border-radius:4px;padding:2px 6px;color:var(--fg);white-space:nowrap}
+.sev{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px}
+.sev.e{background:var(--danger)}
+.sev.w{background:var(--human)}
+.note{font-size:.8rem;color:var(--muted)}
+.phases{display:flex;flex-direction:column;gap:0;border-top:1px solid var(--line2)}
+.phase{display:grid;grid-template-columns:120px minmax(0,1fr);gap:18px;padding:16px 0;border-bottom:1px solid var(--line)}
+.phase>h3{font-family:var(--mono);font-size:.75rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600;padding-top:6px}
+.nodes{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}
+.nodechip{border:1px solid var(--line2);background:var(--surface);border-radius:8px;padding:8px 11px;display:flex;flex-direction:column;gap:1px;min-width:118px}
+.nodechip b{font-size:.82rem;font-weight:600}
+.nodechip span{font-size:.7rem;color:var(--muted)}
+.nodechip.code{border-color:var(--know);background:var(--know-bg)}
+.nodechip.model{border-color:var(--build);background:var(--build-bg)}
+.nodechip.trigger{border-color:var(--door);background:var(--door-bg)}
+.nodechip.store{border-color:var(--human);background:var(--human-bg)}
+.branch{display:flex;flex-direction:column;gap:6px;padding-left:12px;border-left:2px solid var(--line2)}
+.branch .nodechip{min-width:150px}
+.callout{background:var(--know-bg);border:1px solid var(--know);border-radius:10px;padding:20px 24px;display:flex;flex-direction:column;gap:10px;max-width:88ch}
+.callout h3{font-family:var(--serif);font-size:1.15rem;font-weight:600}
+.callout p{color:var(--fg)}
+.callout ul{margin:0;padding-left:1.1em;display:flex;flex-direction:column;gap:7px;color:var(--fg)}
+.tblwrap{overflow-x:auto;border-top:1px solid var(--line2)}
+table{border-collapse:collapse;width:100%;font-size:.9rem;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:9px 18px 9px 0;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:top}
+th{font-size:.7rem;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);font-weight:600}
+td.n,th.n{text-align:right}
+td.cell,th.cell{white-space:normal}
+tr.grp td{font-size:.7rem;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);font-weight:600;padding-top:16px;background:var(--bg)}
+.rules{max-height:440px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+.rules table{border-top:0}
+.rules th{position:sticky;top:0;background:var(--surface);z-index:1}
+.tablegrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:18px}
+.tablecard{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:18px;display:flex;flex-direction:column;gap:9px}
+.tablecard h3{font-family:var(--serif);font-size:1.15rem;font-weight:600}
+.tablecard .count{font-size:.78rem;color:var(--muted)}
+.cols{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:var(--fg2);columns:2;column-gap:18px}
+.cols li{break-inside:avoid}
+.cols code{font-family:var(--mono);font-size:.76rem;background:var(--sunk);padding:1px 4px;border-radius:3px;color:var(--fg)}
+.stateflow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:.82rem;color:var(--muted)}
+.stateflow span.box{border:1px solid var(--line2);background:var(--surface);border-radius:7px;padding:6px 10px;color:var(--fg)}
+.stateflow .arrow{color:var(--line2)}
+.stategrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}
+.statecard{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px 18px;display:flex;flex-direction:column;gap:8px}
+.statecard p{font-size:.86rem;color:var(--fg2)}
+.chart{display:flex;flex-direction:column;gap:14px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:20px}
+.chart-row{display:grid;grid-template-columns:minmax(150px,220px) minmax(0,1fr);gap:16px;align-items:center}
+.chart-label{font-size:.84rem;color:var(--fg2)}
+.chart-label b{display:block;color:var(--fg);font-weight:600}
+.bars{display:flex;flex-direction:column;gap:5px;min-width:0}
+.bar{display:grid;grid-template-columns:minmax(0,1fr) 54px;gap:8px;align-items:center;font-size:.78rem;color:var(--fg2)}
+.track{height:14px;background:var(--sunk);border-radius:3px;overflow:hidden}
+.fill{display:block;height:100%;border-radius:3px;min-width:2px}
+.fill.k{background:var(--know)}
+.fill.h{background:var(--human)}
+.bar b{text-align:right;font-weight:600;color:var(--fg);font-variant-numeric:tabular-nums}
+.legend2{display:flex;gap:16px;flex-wrap:wrap;font-size:.78rem;color:var(--muted)}
+.legend2 i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+footer{border-top:1px solid var(--line2);padding-top:22px;display:flex;flex-direction:column;gap:8px;font-size:.82rem;color:var(--muted);max-width:88ch}
+footer b{color:var(--fg2);font-weight:600}
+code{font-family:var(--mono);font-size:.86em;background:var(--sunk);padding:1px 5px;border-radius:4px}
+pre{font-family:var(--mono);font-size:.82rem;line-height:1.6;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:15px 18px;margin:0;overflow-x:auto;color:var(--fg)}
+pre i{font-style:normal;color:var(--muted)}
+pre b{color:var(--know);font-weight:600}
+@media (max-width:760px){
+  .wrap{gap:48px;padding:28px 16px 56px}
+  .invgrid{grid-template-columns:1fr}
+  .step{grid-template-columns:28px minmax(0,1fr);gap:10px}
+  .step .who{grid-column:2;justify-self:start;margin-bottom:-6px}
+  .step p{grid-column:2}
+  .phase{grid-template-columns:1fr}
+  .phase>h3{padding-top:0}
+  .chart-row{grid-template-columns:1fr}
+  .cols{columns:1}
+  .flag{grid-template-columns:auto minmax(0,1fr)}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *{animation:none!important;transition:none!important}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div class="topline">
+    <span class="eyebrow">Matmissionen · Stockholms Stadsmission</span>
+    <button class="theme" id="theme" type="button" aria-label="Switch colour theme">Theme</button>
+  </div>
+  <h1>Every transport invoice becomes a checked row and a live number.</h1>
+  <p class="lede">Upload a carrier's PDF. One vision model reads what is printed, a deterministic Code node decides what can be trusted, and the dashboard recalculates from the rows. Missing values become flags, never guesses.</p>
+  <div class="facts">
+    <div class="fact"><b>36</b><span>rows in the September sample, read by hand today</span></div>
+    <div class="fact"><b>147</b><span>pallets, summed from the kolli lines</span></div>
+    <div class="fact"><b>92,090</b><span>kg hauling weight, not gross weight</span></div>
+    <div class="fact"><b>90,994.46</b><span>SEK ex VAT across the month</span></div>
+  </div>
+  <p class="since">From the September 2026 sample spreadsheet. The same month the pipeline is built to produce.</p>
+</header>
+
+<section class="rule">
+  <div class="col">
+    <h2>What changes in one upload</h2>
+    <p class="soft">The argument is the tab order: the work done today, what one upload replaces, and the rules that decide what is trustworthy.</p>
+  </div>
+
+  <div data-tabs="impact">
+    <div class="tabs" role="tablist" aria-label="Impact">
+      <button class="tab" role="tab" aria-selected="true" data-target="impact-today" id="tab-impact-today">Today, by hand</button>
+      <button class="tab" role="tab" aria-selected="false" data-target="impact-upload" id="tab-impact-upload" tabindex="-1">One upload</button>
+      <button class="tab" role="tab" aria-selected="false" data-target="impact-rules" id="tab-impact-rules" tabindex="-1">The rules</button>
+    </div>
+
+    <div class="tabpanel" id="impact-today" role="tabpanel" aria-labelledby="tab-impact-today">
+      <div class="statgrid">
+        <div class="stat"><b>36</b><span>rows a month</span><small>in the sample</small></div>
+        <div class="stat"><b>12</b><span>columns, every row</span><small>Excel target</small></div>
+        <div class="stat"><b>3</b><span>carrier layouts</span><small>three invoices</small></div>
+        <div class="stat"><b>0</b><span>checks that fire</span><small>before Excel</small></div>
+      </div>
+      <p class="soft">A person opens each carrier's PDF, finds the same fields in a different layout, and types them into Excel. A transposed digit looks like a valid row, and a cut-off total looks like a cheaper shipment.</p>
+    </div>
+
+    <div class="tabpanel" id="impact-upload" role="tabpanel" aria-labelledby="tab-impact-upload" hidden>
+      <div class="statgrid">
+        <div class="stat"><b>1</b><span>vision call</span><small>per document</small></div>
+        <div class="stat"><b>0</b><span>inferred values</span><small>missing = null</small></div>
+        <div class="stat"><b>3</b><span>Data Tables</span><small>documents · shipments · types</small></div>
+        <div class="stat"><b>4</b><span>document states</span><small>accepted · review · duplicate · failed</small></div>
+      </div>
+      <div class="pillrow">
+        <span class="pill b">Upload</span><span class="pill">→</span>
+        <span class="pill b">Read once</span><span class="pill">→</span>
+        <span class="pill k">Judge in code</span><span class="pill">→</span>
+        <span class="pill h">Store rows</span><span class="pill">→</span>
+        <span class="pill">Show totals</span>
+      </div>
+      <p class="soft">The form takes PNG, JPG, or PDF. The workflow hashes the file, reads its type config, makes one Anthropic call, then a Code node computes every sum, KPI and flag. The model reads; the code judges.</p>
+    </div>
+
+    <div class="tabpanel" id="impact-rules" role="tabpanel" aria-labelledby="tab-impact-rules" hidden>
+      <div class="statgrid">
+        <div class="stat"><b>23</b><span>validation rules</span><small>deterministic</small></div>
+        <div class="stat"><b>8</b><span>can be errors</span><small>a row waits for a person</small></div>
+        <div class="stat"><b>0.05</b><span>SEK tolerance</span><small>on arithmetic</small></div>
+        <div class="stat"><b>0.70</b><span>confidence floor</span><small>below it, review</small></div>
+      </div>
+      <p class="soft">The rules live in code, next to the values they check. The model never decides whether a document is trustworthy. Every flag names the document, the field and, when relevant, the shipment or route, in plain language.</p>
+    </div>
+  </div>
+</section>
+
+<section class="rule">
+  <div class="col">
+    <h2>Four questions, one path each</h2>
+    <p class="soft">Pick what you came to do. Each route lights only the parts it touches.</p>
+  </div>
+  <div class="chips" role="group" aria-label="Choose a route">
+    <button class="chip" type="button" data-route="all" aria-pressed="true">The whole path</button>
+    <button class="chip" type="button" data-route="intake" aria-pressed="false">I have a new invoice</button>
+    <button class="chip" type="button" data-route="stats" aria-pressed="false">I need this month's numbers</button>
+    <button class="chip" type="button" data-route="review" aria-pressed="false">Something looks wrong</button>
+    <button class="chip" type="button" data-route="extend" aria-pressed="false">We started receiving energy bills</button>
+  </div>
+  <figure>
+    <div class="mapbox">
+      <svg viewBox="0 0 1000 700" role="img" aria-labelledby="map-title map-desc">
+        <title id="map-title">Matmissionen document pipeline</title>
+        <desc id="map-desc">People upload invoices in a browser; n8n reads them with one Anthropic call, judges them in code, stores rows in three Data Tables, and serves a dashboard.</desc>
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/>
+          </marker>
+        </defs>
+
+        <rect class="zone" x="16" y="40" width="174" height="620" rx="10"/>
+        <text class="t-zone" x="30" y="64">BROWSER</text>
+        <rect class="zone" x="222" y="40" width="520" height="600" rx="10"/>
+        <text class="t-zone" x="238" y="64">N8N CLOUD</text>
+        <rect class="zone" x="782" y="40" width="202" height="190" rx="10"/>
+        <text class="t-zone" x="798" y="64">LLM PROVIDER</text>
+        <rect class="zone" x="782" y="250" width="202" height="170" rx="10"/>
+        <text class="t-zone" x="798" y="274">DASHBOARD</text>
+        <rect class="zone" x="782" y="440" width="202" height="220" rx="10"/>
+        <text class="t-zone" x="798" y="464">THIS REPO</text>
+
+        <!-- edges -->
+        <path class="edge route" data-route="intake extend" d="M172,329 H210 V132 H254" marker-end="url(#arrow)"/>
+        <path class="edge route" data-route="intake extend" d="M404,132 H460" marker-end="url(#arrow)"/>
+        <path class="edge route" data-route="intake extend" d="M630,118 H804" marker-end="url(#arrow)"/>
+        <text class="t-edge" x="717" y="108" text-anchor="middle">one vision call</text>
+        <path class="edge route dash" data-route="intake extend" d="M460,132 H430 V272 H404" marker-end="url(#arrow)"/>
+        <text class="t-edge" x="335" y="226" text-anchor="middle">reads prompt + schema</text>
+        <path class="edge route" data-route="intake" d="M535,164 V240" marker-end="url(#arrow)"/>
+        <text class="t-edge" x="545" y="207">row + flags</text>
+        <path class="edge route" data-route="intake" d="M630,150 H654 V392 H610" marker-end="url(#arrow)"/>
+        <text class="t-edge" x="662" y="262">split out legs</text>
+        <path class="edge route" data-route="intake" d="M630,156 H674 V512 H610" marker-end="url(#arrow)"/>
+        <text class="t-edge" x="682" y="446">duplicate?</text>
+        <path class="edge route" data-route="stats" d="M460,272 H436 V512 H440" marker-end="url(#arrow)"/>
+        <path class="edge route" data-route="stats" d="M460,392 H446 V512 H440" marker-end="url(#arrow)"/>
+        <text class="t-edge" x="350" y="466" text-anchor="middle">reads all rows</text>
+        <path class="edge route" data-route="stats" d="M290,544 V580 H776 V332 H804" marker-end="url(#arrow)"/>
+        <text class="t-edge" x="530" y="598" text-anchor="middle">HTML or JSON</text>
+        <path class="edge route dash" data-route="stats" d="M172,343 H206 V512 H290" marker-end="url(#arrow)"/>
+        <text class="t-edge" x="214" y="430">opens /stats</text>
+        <path class="edge route" data-route="review" d="M103,358 V470" marker-end="url(#arrow)"/>
+        <text class="t-edge" x="103" y="452" text-anchor="middle">review a row</text>
+        <path class="edge route dash" data-route="intake extend" d="M804,552 H756 V184 H630 V164" marker-end="url(#arrow)"/>
+        <text class="t-edge" x="748" y="218" text-anchor="end">MCP builds + publishes</text>
+
+        <!-- nodes -->
+        <g class="node n-person route" data-route="intake stats review extend">
+          <title>Matmissionen staff upload invoices and review flagged rows</title>
+          <rect x="34" y="300" width="138" height="58" rx="29"/>
+          <text class="t-title" x="103" y="324" text-anchor="middle">Matmissionen staff</text>
+          <text class="t-sub" x="103" y="342" text-anchor="middle">uploads · reviews</text>
+        </g>
+        <g class="node n-person route" data-route="review">
+          <title>The Data Table UI is the first correction surface</title>
+          <rect x="34" y="470" width="138" height="58" rx="10"/>
+          <text class="t-title" x="103" y="494" text-anchor="middle">Review in tables</text>
+          <text class="t-sub" x="103" y="512" text-anchor="middle">status = needs_review</text>
+        </g>
+        <g class="node n-ask route" data-route="intake extend">
+          <title>Form trigger: one file, optional document-type hint</title>
+          <rect x="254" y="100" width="150" height="64" rx="9"/>
+          <text class="t-title" x="329" y="127" text-anchor="middle">Upload invoice</text>
+          <text class="t-sub" x="329" y="145" text-anchor="middle">form trigger</text>
+        </g>
+        <g class="node n-build route" data-route="intake extend">
+          <title>01-document-intake: 17 nodes, built with the Workflow SDK</title>
+          <rect x="460" y="100" width="170" height="64" rx="9"/>
+          <text class="t-title" x="545" y="127" text-anchor="middle">01-document-intake</text>
+          <text class="t-sub" x="545" y="145" text-anchor="middle">17 nodes</text>
+        </g>
+        <g class="node n-store route" data-route="intake extend">
+          <title>document_types: match hints, schema, prompt, required fields, rules</title>
+          <rect x="254" y="240" width="150" height="64" rx="9"/>
+          <text class="t-title" x="329" y="267" text-anchor="middle">document_types</text>
+          <text class="t-sub" x="329" y="285" text-anchor="middle">one row per layout</text>
+        </g>
+        <g class="node n-store route" data-route="intake stats review">
+          <title>documents: one row per uploaded file, with flags and status</title>
+          <rect x="460" y="240" width="150" height="64" rx="9"/>
+          <text class="t-title" x="535" y="267" text-anchor="middle">documents</text>
+          <text class="t-sub" x="535" y="285" text-anchor="middle">one row per file</text>
+        </g>
+        <g class="node n-store route" data-route="intake stats">
+          <title>shipments: one row per transport leg</title>
+          <rect x="460" y="360" width="150" height="64" rx="9"/>
+          <text class="t-title" x="535" y="387" text-anchor="middle">shipments</text>
+          <text class="t-sub" x="535" y="405" text-anchor="middle">one row per leg</text>
+        </g>
+        <g class="node n-store route" data-route="intake">
+          <title>Duplicate branch: stores the document, inserts no shipment rows</title>
+          <rect x="460" y="480" width="150" height="64" rx="9"/>
+          <text class="t-title" x="535" y="507" text-anchor="middle">Duplicate branch</text>
+          <text class="t-sub" x="535" y="525" text-anchor="middle">status = duplicate</text>
+        </g>
+        <g class="node n-build route" data-route="stats">
+          <title>Stats webhook aggregates every document and shipment row in code</title>
+          <rect x="290" y="480" width="150" height="64" rx="9"/>
+          <text class="t-title" x="365" y="507" text-anchor="middle">Stats webhook</text>
+          <text class="t-sub" x="365" y="525" text-anchor="middle">/matmissionen/stats</text>
+        </g>
+        <g class="node n-llm route" data-route="intake extend">
+          <title>Anthropic via n8n Gateway credits; one call per document</title>
+          <rect x="804" y="88" width="158" height="64" rx="9"/>
+          <text class="t-title" x="883" y="115" text-anchor="middle">Anthropic</text>
+          <text class="t-sub" x="883" y="133" text-anchor="middle">claude-sonnet-5</text>
+        </g>
+        <g class="node n-out route" data-route="stats">
+          <title>The dashboard is HTML by default and JSON with ?format=json</title>
+          <rect x="804" y="300" width="158" height="64" rx="9"/>
+          <text class="t-title" x="883" y="327" text-anchor="middle">Dashboard</text>
+          <text class="t-sub" x="883" y="345" text-anchor="middle">HTML · JSON</text>
+        </g>
+        <g class="node n-repo route" data-route="intake extend">
+          <title>The plan, Data Table schemas, and the MCP client live in this repo</title>
+          <rect x="804" y="520" width="158" height="64" rx="9"/>
+          <text class="t-title" x="883" y="547" text-anchor="middle">This repo</text>
+          <text class="t-sub" x="883" y="565" text-anchor="middle">plan · schemas · client</text>
+        </g>
+      </svg>
+    </div>
+    <figcaption class="mapnote" id="map-note">An upload starts at the form. The workflow reads the document type's prompt and schema, makes one Anthropic call, then writes a document row and one row per shipment. A duplicate stops before the shipment rows.</figcaption>
+    <div class="legend" aria-hidden="true">
+      <span><i class="lg-d"></i>form and people</span>
+      <span><i class="lg-k"></i>Data Tables</span>
+      <span><i class="lg-h"></i>the one model call</span>
+      <span>Arrows cross three trust boundaries: browser → n8n, n8n → Anthropic, n8n → Data Tables.</span>
+    </div>
+  </figure>
+</section>
+
+<section class="rule">
+  <div class="col">
+    <h2>One invoice, told twice</h2>
+    <p class="soft">First as the staff experience it, then as the mechanism that produces it.</p>
+  </div>
+  <div class="steps">
+    <div class="step"><span class="n">01</span><span class="who w-h">Staff</span><p><b>Invoice 230406 is dropped into the form.</b> It is a green-truck layout with four shipments, four pallet lines and a VAT column.</p></div>
+    <div class="step"><span class="n">02</span><span class="who w-n">n8n</span><p><b>The form answers immediately.</b> “Invoice received. Processing it now.” The file is hashed, and the document type is read from the config table.</p></div>
+    <div class="step"><span class="n">03</span><span class="who w-m">Model</span><p><b>One Anthropic call reads the layout.</b> It returns four shipments and leaves the VAT basis ambiguous instead of choosing between ex VAT and inc VAT.</p></div>
+    <div class="step"><span class="n">04</span><span class="who w-c">Code</span><p><b>The Code node computes the rest.</b> Hashes, keys, pallet sums, cost per kg and 23 rule outcomes. Because VAT is ambiguous, the document becomes <span class="status s-review">needs_review</span>.</p></div>
+    <div class="step"><span class="n">05</span><span class="who w-n">n8n</span><p><b>Rows land in the Data Tables.</b> One document row and four shipment rows. Nothing is posted to an ERP; accepted means accepted into the canonical store.</p></div>
+    <div class="step"><span class="n">06</span><span class="who w-h">Staff</span><p><b>The clerk filters <code>status = needs_review</code>.</b> The row says: “VAT is shown but the printed total equals the price. It is not clear whether the price includes VAT.”</p></div>
+    <div class="step"><span class="n">07</span><span class="who w-d">Dashboard</span><p><b>The month moves without retyping.</b> The stats webhook reads every row on the next request and recalculates the totals, cost per pallet and cost per kg.</p></div>
+  </div>
+</section>
+
+<section class="rule">
+  <div class="col">
+    <h2>Closer looks</h2>
+    <p class="soft">Four mechanisms, each at the zoom level where its decisions live.</p>
+  </div>
+
+  <div data-tabs="looks">
+    <div class="tabs" role="tablist" aria-label="Closer looks">
+      <button class="tab" role="tab" aria-selected="true" data-target="look-path" id="tab-look-path">The intake path</button>
+      <button class="tab" role="tab" aria-selected="false" data-target="look-judge" id="tab-look-judge" tabindex="-1">How a document is judged</button>
+      <button class="tab" role="tab" aria-selected="false" data-target="look-trust" id="tab-look-trust" tabindex="-1">The trust boundary</button>
+      <button class="tab" role="tab" aria-selected="false" data-target="look-extend" id="tab-look-extend" tabindex="-1">Adding a document type</button>
+    </div>
+
+    <div class="tabpanel" id="look-path" role="tabpanel" aria-labelledby="tab-look-path">
+      <p class="soft">Seventeen nodes, one model call. Two Anthropic nodes exist only because the API takes PNG and PDF through different resources; a Switch sends each file to the right one.</p>
+      <div class="phases">
+        <div class="phase">
+          <h3>Receive</h3>
+          <div class="nodes">
+            <div class="nodechip trigger"><b>Upload invoice</b><span>form trigger · PNG/JPG/PDF</span></div>
+            <div class="nodechip code"><b>Prepare file</b><span>code · hash + mime + size</span></div>
+          </div>
+        </div>
+        <div class="phase">
+          <h3>Configure</h3>
+          <div class="nodes">
+            <div class="nodechip store"><b>Get document type</b><span>Data Table get · typeKey</span></div>
+            <div class="nodechip code"><b>Prompt config</b><span>code · prompt + schema + rules</span></div>
+          </div>
+        </div>
+        <div class="phase">
+          <h3>Read</h3>
+          <div class="nodes">
+            <div class="nodechip trigger"><b>Route media</b><span>switch · image or document</span></div>
+            <div class="branch">
+              <div class="nodechip model"><b>Anthropic · image: analyze</b><span>PNG / JPG</span></div>
+              <div class="nodechip model"><b>Anthropic · document: analyze</b><span>PDF</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="phase">
+          <h3>Parse</h3>
+          <div class="nodes">
+            <div class="nodechip code"><b>Parse extraction</b><span>code · strict JSON only</span></div>
+          </div>
+        </div>
+        <div class="phase">
+          <h3>Judge</h3>
+          <div class="nodes">
+            <div class="nodechip code"><b>Validate</b><span>code · 23 deterministic rules</span></div>
+          </div>
+        </div>
+        <div class="phase">
+          <h3>Deduplicate</h3>
+          <div class="nodes">
+            <div class="nodechip store"><b>Get existing</b><span>Data Table get · sourceHash / invoice key</span></div>
+            <div class="nodechip trigger"><b>Is duplicate?</b><span>if</span></div>
+            <div class="nodechip code"><b>Handle duplicate</b><span>code · status = duplicate</span></div>
+          </div>
+        </div>
+        <div class="phase">
+          <h3>Store</h3>
+          <div class="nodes">
+            <div class="nodechip store"><b>Insert document</b><span>Data Table insert</span></div>
+            <div class="nodechip code"><b>Flatten shipments</b><span>code · one item per leg</span></div>
+            <div class="nodechip store"><b>Insert shipments</b><span>Data Table insert</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="callout">
+        <h3>One call, two node names</h3>
+        <p>The plan says “one vision LLM call per document” and the workflow keeps that promise. The split is media plumbing, not a second opinion: PNG and JPG go to <code>image: analyze</code>, PDF goes to <code>document: analyze</code>, and both return the same JSON shape.</p>
+      </div>
+    </div>
+
+    <div class="tabpanel" id="look-judge" role="tabpanel" aria-labelledby="tab-look-judge" hidden>
+      <div class="three">
+        <div>
+          <h3>The model may</h3>
+          <ul>
+            <li><b>Read printed values</b> in any layout, Swedish or English.</li>
+            <li><b>Return <code>null</code></b> when a field is not printed.</li>
+            <li><b>Quote evidence</b> for the date, route, pallets, weights and price.</li>
+            <li><b>Report a confidence</b> and its own warnings.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>The code must</h3>
+          <ul>
+            <li><b>Hash the file</b> and build document and shipment keys.</li>
+            <li><b>Sum the kolli lines</b> and the chargeable weight.</li>
+            <li><b>Derive</b> cost per pallet and cost per kg.</li>
+            <li><b>Set the status</b> from the rules, never from the model.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>The rules refuse</h3>
+          <ul>
+            <li><b>A computed invoice total</b> the page never printed.</li>
+            <li><b>A VAT basis</b> the page cannot disambiguate.</li>
+            <li><b>A city</b> inferred from a customer name.</li>
+            <li><b>A duplicate</b> accepted silently into the rows.</li>
+          </ul>
+        </div>
+      </div>
+
+      <h3>See it on the three sample invoices</h3>
+      <p class="soft">Each card is a document that came back with something the system would not guess. Pick one to see its rows and flags.</p>
+      <div class="picker" role="group" aria-label="Choose a sample invoice">
+        <button class="pick" type="button" data-invoice="inv1" aria-pressed="true">
+          <span class="k">Invoice 1 · Supplier A</span>
+          <span class="t">F301591119</span>
+          <span class="m">2 shipments · no weight, no VAT, no invoice total</span>
+          <span><span class="status s-review">needs_review</span></span>
+        </button>
+        <button class="pick" type="button" data-invoice="inv2" aria-pressed="false">
+          <span class="k">Invoice 2 · Supplier C</span>
+          <span class="t">100248696</span>
+          <span class="m">4 shipments · page 2(3), built-in date outlier, cut-off total</span>
+          <span><span class="status s-review">needs_review</span></span>
+        </button>
+        <button class="pick" type="button" data-invoice="inv3" aria-pressed="false">
+          <span class="k">Invoice 3 · green truck</span>
+          <span class="t">230406</span>
+          <span class="m">4 shipments · VAT printed but ambiguous, no issuer</span>
+          <span><span class="status s-review">needs_review</span></span>
+        </button>
+      </div>
+
+      <div class="invgrid" id="inv1">
+        <div class="invblock">
+          <div class="invhead"><h3>F301591119 · Supplier A</h3><span class="status s-review">needs_review</span></div>
+          <table class="mini">
+            <thead><tr><th>Date</th><th>Route</th><th class="n">Pallets</th><th class="n">Hauling kg</th><th class="n">Price</th></tr></thead>
+            <tbody>
+              <tr><td>2026-10-27</td><td>? → Örebro</td><td class="n">1</td><td class="n">—</td><td class="n">1,200.00</td></tr>
+              <tr><td>2026-10-27</td><td>? → Västerås</td><td class="n">1</td><td class="n">—</td><td class="n">800.00</td></tr>
+            </tbody>
+          </table>
+          <p class="note">Confidence 0.90. The page prints no weight, no VAT and no invoice total.</p>
+        </div>
+        <div class="invblock">
+          <h3>What it flags</h3>
+          <ul class="flaglist">
+            <li class="flag"><span><i class="sev w"></i><span class="code">REQUIRED_FIELD_MISSING</span></span><span>Weight is required and is not printed on either line, so cost per kg cannot be calculated.</span></li>
+            <li class="flag"><span><i class="sev w"></i><span class="code">CITY_MISSING</span></span><span>Origin city is not printed; it is not guessed from “Stockholms Stadsmission”.</span></li>
+            <li class="flag"><span><i class="sev w"></i><span class="code">VAT_MISSING</span></span><span>No VAT information, so price including VAT cannot be derived.</span></li>
+            <li class="flag"><span><i class="sev w"></i><span class="code">INVOICE_TOTAL_MISSING</span></span><span>Only per-order sums are printed, so the invoice total cannot be reconciled.</span></li>
+            <li class="flag"><span><i class="sev w"></i><span class="code">HAULIER_MISSING</span></span><span>No haulage contractor is printed for the haulage-contractor column.</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="invgrid" id="inv2" hidden>
+        <div class="invblock">
+          <div class="invhead"><h3>100248696 · Supplier C</h3><span class="status s-review">needs_review</span></div>
+          <table class="mini">
+            <thead><tr><th>Date</th><th>Route</th><th class="n">Pallets</th><th class="n">Hauling kg</th><th class="n">Price</th></tr></thead>
+            <tbody>
+              <tr><td>2026-03-06</td><td>Malmö → Kalmar</td><td class="n">2</td><td class="n">740</td><td class="n">1,912.32</td></tr>
+              <tr><td>2026-10-12</td><td>Malmö → Trollhättan</td><td class="n">2</td><td class="n">1,110</td><td class="n">3,662.83</td></tr>
+              <tr><td>2026-10-19</td><td>Västerås → Trollhättan</td><td class="n">3</td><td class="n">1,110</td><td class="n">3,182.14</td></tr>
+              <tr><td>2026-10-19</td><td>Västerås → Linköping</td><td class="n">2</td><td class="n">740</td><td class="n">cut off</td></tr>
+            </tbody>
+          </table>
+          <p class="note">Confidence 0.80. Page 2(3), so the invoice date and total are not on the page.</p>
+        </div>
+        <div class="invblock">
+          <h3>What it flags</h3>
+          <ul class="flaglist">
+            <li class="flag"><span><i class="sev e"></i><span class="code">SHIPMENT_TOTAL_MISSING</span></span><span>Shipment 4's total is cut off at the bottom of the image and was not invented.</span></li>
+            <li class="flag"><span><i class="sev w"></i><span class="code">DATE_CLUSTER_OUTLIER</span></span><span>Shipment 1 is dated 2026-03-06, more than 90 days from the other shipments.</span></li>
+            <li class="flag"><span><i class="sev w"></i><span class="code">CUSTOMER_MISMATCH</span></span><span>Shipment 1 uses Matcentralen, not Matmissionen. Confirm it belongs on this invoice.</span></li>
+            <li class="flag"><span><i class="sev w"></i><span class="code">VAT_MISSING</span></span><span>No VAT information is printed; price including VAT cannot be derived.</span></li>
+            <li class="flag"><span><i class="sev w"></i><span class="code">INVOICE_DATE_MISSING</span></span><span>No invoice date is printed on the page.</span></li>
+            <li class="flag"><span><i class="sev w"></i><span class="code">INVOICE_TOTAL_MISSING</span></span><span>No invoice-level total is printed on the page.</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="invgrid" id="inv3" hidden>
+        <div class="invblock">
+          <div class="invhead"><h3>230406 · green truck</h3><span class="status s-review">needs_review</span></div>
+          <table class="mini">
+            <thead><tr><th>Date</th><th>Route</th><th class="n">Pallets</th><th class="n">Hauling kg</th><th class="n">Price</th></tr></thead>
+            <tbody>
+              <tr><td>2026-10-21</td><td>? → Trollhättan</td><td class="n">2</td><td class="n">1,600</td><td class="n">1,911.15</td></tr>
+              <tr><td>2026-10-22</td><td>Västerås → Västerås</td><td class="n">2</td><td class="n">1,560</td><td class="n">1,184.39</td></tr>
+              <tr><td>2026-10-22</td><td>Linköping → Linköping</td><td class="n">4</td><td class="n">3,120</td><td class="n">2,937.77</td></tr>
+              <tr><td>2026-10-22</td><td>Örebro → Örebro</td><td class="n">6</td><td class="n">4,680</td><td class="n">8,703.00</td></tr>
+            </tbody>
+          </table>
+          <p class="note">Confidence 0.75. The price and total columns are identical while VAT 25% is printed.</p>
+        </div>
+        <div class="invblock">
+          <h3>What it flags</h3>
+          <ul class="flaglist">
+            <li class="flag"><span><i class="sev w"></i><span class="code">VAT_AMBIGUOUS</span></span><span>VAT 25% is printed, but price and total are the same number. Both prices stay null and the row waits.</span></li>
+            <li class="flag"><span><i class="sev w"></i><span class="code">ISSUER_NOT_FOUND</span></span><span>No issuer name is printed, so “Booked at” cannot be filled.</span></li>
+            <li class="flag"><span><i class="sev w"></i><span class="code">CITY_MISSING</span></span><span>Shipment 1's origin is cut off at the left edge; it is not inferred.</span></li>
+            <li class="flag"><span><i class="sev w"></i><span class="code">INVOICE_DATE_MISSING</span></span><span>Only the invoice number is printed.</span></li>
+            <li class="flag"><span><i class="sev w"></i><span class="code">INVOICE_TOTAL_MISSING</span></span><span>No invoice-level total row.</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="tabpanel" id="look-trust" role="tabpanel" aria-labelledby="tab-look-trust" hidden>
+      <div class="three">
+        <div>
+          <h3>The model returns</h3>
+          <ul>
+            <li><b>Printed values only.</b> No computed invoice totals, no computed VAT, no inferred dates or weights.</li>
+            <li><b><code>null</code> for unknown.</b> Every shipment carries a confidence and evidence quotes.</li>
+            <li><b>A source for every city.</b> <code>explicit</code>, <code>reference</code> or <code>missing</code>.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>The code computes</h3>
+          <ul>
+            <li><b>Identity.</b> SHA-256 hash, document ID, invoice key, shipment key.</li>
+            <li><b>Arithmetic.</b> Pallet and weight sums, cost per pallet, cost per kg, VAT when the basis is clear.</li>
+            <li><b>Judgement.</b> All 23 rule outcomes and the final status.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>The system refuses</h3>
+          <ul>
+            <li><b>To fill the sheet</b> with a number nobody printed.</li>
+            <li><b>To pick a VAT basis</b> when the document is ambiguous.</li>
+            <li><b>To read a city</b> out of a customer name or a cut-off edge.</li>
+            <li><b>To count a disposable pallet</b> as a transported one.</li>
+          </ul>
+        </div>
+      </div>
+
+      <h3>Every principle has a case where it showed</h3>
+      <div class="tblwrap">
+        <table>
+          <thead><tr><th>Principle</th><th class="cell">What it means</th><th class="cell">Seen in</th></tr></thead>
+          <tbody>
+            <tr><td><b>Printed only</b></td><td class="cell">A value the page does not print is not a value the system may derive for the demo.</td><td class="cell">Invoice 3 prints VAT 25% but leaves both prices null with <code>priceBasis: ambiguous</code>.</td></tr>
+            <tr><td><b>Missing is a flag</b></td><td class="cell">A missing value becomes <code>null</code> plus a plain-language flag, never a plausible number.</td><td class="cell">Invoice 2's fourth total is cut off; it comes back <code>missing</code>, not guessed.</td></tr>
+            <tr><td><b>Sum the kolli lines</b></td><td class="cell">Pallet counts come from the lines, because the header can disagree with them.</td><td class="cell">Invoice 2 shipment 2: PALL + HÖGPALL = 2 pallets, not the header's 1.</td></tr>
+            <tr><td><b>Chargeable, not gross</b></td><td class="cell">“Hauling weight” is the chargeable weight, so cost per kg uses it.</td><td class="cell">Invoice 3 row 4: 4,680 kg gives 1.86 SEK/kg; gross 820 kg would say 10.61.</td></tr>
+            <tr><td><b>Never infer the city</b></td><td class="cell">A city comes from a printed address or a reference, never from the customer name.</td><td class="cell">Invoice 1 leaves the origin null rather than reading “Stockholm” from Stockholms Stadsmission.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="tabpanel" id="look-extend" role="tabpanel" aria-labelledby="tab-look-extend" hidden>
+      <div class="three">
+        <div>
+          <h3>One row is the configuration</h3>
+          <ul>
+            <li><b>typeKey</b> — <code>transport_invoice</code> or <code>energy_bill</code>.</li>
+            <li><b>matchHints</b> — words the classifier looks for.</li>
+            <li><b>schema_object</b> — the JSON shape the model must return.</li>
+            <li><b>prompt</b> — what this layout means.</li>
+            <li><b>requiredFields_object</b> — what a complete row needs.</li>
+            <li><b>validationRules_object</b> — the thresholds for this type.</li>
+            <li><b>enabled</b> — the switch that makes it live.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>What changes in the repo</h3>
+          <pre>n8n/workflows/01-document-intake.ts   <i>unchanged</i>
+n8n/data-tables/document-types       <b>+1 row</b>
+n8n/prompts/energy-bill.md            <b>new</b>
+n8n/data-tables/*.schema.json         <i>unchanged</i></pre>
+          <p class="soft">The intake workflow has no energy-bill logic. The row is the logic.</p>
+        </div>
+        <div>
+          <h3>What the staff see</h3>
+          <ul>
+            <li>Pick <code>energy_bill</code> in the form's document-type dropdown.</li>
+            <li>Upload the file through the same form.</li>
+            <li>Get the same kind of row, flags and status.</li>
+            <li>Read the same dashboard, with the new type counted beside transport.</li>
+          </ul>
+        </div>
+      </div>
+      <div class="callout">
+        <h3>Extensibility is a config operation</h3>
+        <p>Adding a document type means writing a prompt, a schema and a required-field list, then inserting one row. It does not mean editing the 17-node workflow, the dedup branch, the storage branch, or the dashboard.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="rule">
+  <div class="col">
+    <h2>The facts and figures</h2>
+    <p class="soft">The tables, the full rule set, the four states, and the one number that proves the weight choice.</p>
+  </div>
+
+  <div data-tabs="figures">
+    <div class="tabs" role="tablist" aria-label="Figures">
+      <button class="tab" role="tab" aria-selected="true" data-target="fig-tables" id="tab-fig-tables">The tables</button>
+      <button class="tab" role="tab" aria-selected="false" data-target="fig-rules" id="tab-fig-rules" tabindex="-1">The rules</button>
+      <button class="tab" role="tab" aria-selected="false" data-target="fig-states" id="tab-fig-states" tabindex="-1">The states</button>
+      <button class="tab" role="tab" aria-selected="false" data-target="fig-numbers" id="tab-fig-numbers" tabindex="-1">The numbers</button>
+    </div>
+
+    <div class="tabpanel" id="fig-tables" role="tabpanel" aria-labelledby="tab-fig-tables">
+      <div class="tablegrid">
+        <div class="tablecard">
+          <h3>documents</h3>
+          <p class="count">19 columns · one row per uploaded file</p>
+          <ul class="cols">
+            <li><code>documentId</code></li><li><code>documentType</code></li>
+            <li><code>sourceFile</code></li><li><code>sourceHash</code></li>
+            <li><code>invoiceKey</code></li><li><code>batchId</code></li>
+            <li><code>issuer</code></li><li><code>invoiceNumber</code></li>
+            <li><code>invoiceDate</code></li><li><code>currency</code></li>
+            <li><code>printedTotalExVat</code></li><li><code>printedTotalIncVat</code></li>
+            <li><code>shipmentCount</code></li><li><code>totalPallets</code></li>
+            <li><code>totalHaulingWeightKg</code></li><li><code>confidence</code></li>
+            <li><code>status</code></li><li><code>flags_object</code></li>
+            <li><code>rawExtraction_object</code></li>
+          </ul>
+        </div>
+        <div class="tablecard">
+          <h3>shipments</h3>
+          <p class="count">25 columns · one row per transport leg</p>
+          <ul class="cols">
+            <li><code>documentId</code></li><li><code>shipmentKey</code></li>
+            <li><code>shipmentId</code></li><li><code>shipmentDate</code></li>
+            <li><code>company</code></li><li><code>fromCity</code></li>
+            <li><code>toCity</code></li><li><code>bookedAt</code></li>
+            <li><code>haulageContractor</code></li><li><code>pallets</code></li>
+            <li><code>grossWeightKg</code></li><li><code>haulingWeightKg</code></li>
+            <li><code>priceExVat</code></li><li><code>priceIncVat</code></li>
+            <li><code>vatRate</code></li><li><code>pricePerPalletExVat</code></li>
+            <li><code>pricePerKgExVat</code></li><li><code>reference</code></li>
+            <li><code>service</code></li><li><code>temperature</code></li>
+            <li><code>volumeM3</code></li><li><code>co2Kg</code></li>
+            <li><code>confidence</code></li><li><code>flags_object</code></li>
+            <li><code>status</code></li>
+          </ul>
+        </div>
+        <div class="tablecard">
+          <h3>document_types</h3>
+          <p class="count">8 columns · one row per layout</p>
+          <ul class="cols">
+            <li><code>typeKey</code></li><li><code>displayName</code></li>
+            <li><code>matchHints</code></li><li><code>schema_object</code></li>
+            <li><code>prompt</code></li><li><code>requiredFields_object</code></li>
+            <li><code>validationRules_object</code></li><li><code>enabled</code></li>
+          </ul>
+        </div>
+      </div>
+      <p class="note">The tables are the store; the webhook is the view. No Google Sheets sits in the middle.</p>
+    </div>
+
+    <div class="tabpanel" id="fig-rules" role="tabpanel" aria-labelledby="tab-fig-rules" hidden>
+      <p class="soft">Twenty-three rules, each producing <code>{ code, severity, field, message, evidence }</code>. The message names the document, the field and, when relevant, the shipment or route.</p>
+      <div class="rules">
+        <table>
+          <thead><tr><th>Code</th><th>Severity</th><th class="cell">What it catches</th></tr></thead>
+          <tbody>
+            <tr class="grp"><td colspan="3">Completeness</td></tr>
+            <tr><td><code>REQUIRED_FIELD_MISSING</code></td><td><span class="status s-review">error / warning</span></td><td class="cell">A required canonical field is null. Severity depends on the field.</td></tr>
+            <tr><td><code>INVOICE_TOTAL_MISSING</code></td><td><span class="status s-review">warning</span></td><td class="cell">The document has no invoice-level total.</td></tr>
+            <tr><td><code>SHIPMENT_TOTAL_MISSING</code></td><td><span class="status s-fail">error</span></td><td class="cell">A shipment total is not printed and cannot be derived.</td></tr>
+            <tr><td><code>INVOICE_DATE_MISSING</code></td><td><span class="status s-review">warning</span></td><td class="cell">No invoice date.</td></tr>
+            <tr class="grp"><td colspan="3">Arithmetic</td></tr>
+            <tr><td><code>LINE_SUM_MISMATCH</code></td><td><span class="status s-fail">error</span></td><td class="cell">The sum of shipment prices does not equal the stated invoice total (tolerance 0.05).</td></tr>
+            <tr><td><code>PALLET_COUNT_INCONSISTENT</code></td><td><span class="status s-review">warning</span></td><td class="cell">The header count differs from the sum of the kolli lines.</td></tr>
+            <tr><td><code>ZERO_OR_NEGATIVE</code></td><td><span class="status s-fail">error</span></td><td class="cell">Pallets, weight or price is zero or negative.</td></tr>
+            <tr><td><code>ODD_VALUE</code></td><td><span class="status s-review">warning</span></td><td class="cell">Price per pallet, price per kg, weight per pallet or total is outside configurable bounds.</td></tr>
+            <tr class="grp"><td colspan="3">VAT</td></tr>
+            <tr><td><code>VAT_MISMATCH</code></td><td><span class="status s-review">warning / error</span></td><td class="cell">Price including VAT does not equal price excluding VAT × (1 + rate).</td></tr>
+            <tr><td><code>VAT_AMBIGUOUS</code></td><td><span class="status s-review">warning</span></td><td class="cell">A VAT rate is shown but the total equals the price; inclusive or exclusive cannot be determined.</td></tr>
+            <tr><td><code>VAT_MISSING</code></td><td><span class="status s-review">warning</span></td><td class="cell">No VAT information at all; price including VAT cannot be derived.</td></tr>
+            <tr class="grp"><td colspan="3">Units and dates</td></tr>
+            <tr><td><code>UNIT_MISMATCH</code></td><td><span class="status s-review">warning</span></td><td class="cell">A pallet or weight line uses an unexpected unit, such as “Kg” on a pallet line.</td></tr>
+            <tr><td><code>DATE_OUT_OF_RANGE</code></td><td><span class="status s-review">warning</span></td><td class="cell">A shipment date is more than 30 days before the invoice date or outside the batch period.</td></tr>
+            <tr><td><code>DATE_CLUSTER_OUTLIER</code></td><td><span class="status s-review">warning</span></td><td class="cell">One shipment date is far from the other shipments on the same invoice.</td></tr>
+            <tr class="grp"><td colspan="3">Duplicates</td></tr>
+            <tr><td><code>DUPLICATE_DOCUMENT</code></td><td><span class="status s-fail">error</span></td><td class="cell">The same source hash or the same issuer + invoice number is already stored.</td></tr>
+            <tr><td><code>DUPLICATE_SHIPMENT</code></td><td><span class="status s-review">warning</span></td><td class="cell">The same shipment key is already stored.</td></tr>
+            <tr class="grp"><td colspan="3">Identity and mapping</td></tr>
+            <tr><td><code>UNKNOWN_DOCUMENT_TYPE</code></td><td><span class="status s-fail">error</span></td><td class="cell">The classifier cannot match a configured type.</td></tr>
+            <tr><td><code>ISSUER_NOT_FOUND</code></td><td><span class="status s-review">warning</span></td><td class="cell">The issuer name is not visible; “Booked at” cannot be filled.</td></tr>
+            <tr><td><code>HAULIER_MISSING</code></td><td><span class="status s-review">warning</span></td><td class="cell">No explicit haulage contractor is printed.</td></tr>
+            <tr><td><code>CITY_MISSING</code></td><td><span class="status s-review">warning</span></td><td class="cell">A from or to city is not found, or exists only in a reference.</td></tr>
+            <tr><td><code>CUSTOMER_MISMATCH</code></td><td><span class="status s-review">warning</span></td><td class="cell">The sender or receiver is not Matmissionen or Stadsmission, such as Matcentralen.</td></tr>
+            <tr><td><code>LOW_CONFIDENCE</code></td><td><span class="status s-review">warning</span></td><td class="cell">Extraction confidence is below 0.70.</td></tr>
+            <tr><td><code>CURRENCY_MISMATCH</code></td><td><span class="status s-fail">error</span></td><td class="cell">The currency is not SEK.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="tabpanel" id="fig-states" role="tabpanel" aria-labelledby="tab-fig-states" hidden>
+      <div class="stateflow" aria-hidden="true">
+        <span class="box">new file</span><span class="arrow">→</span>
+        <span class="box">parse ok?</span><span class="arrow">→</span>
+        <span class="box">duplicate?</span><span class="arrow">→</span>
+        <span class="box">error or ambiguous VAT?</span><span class="arrow">→</span>
+        <span class="box">accepted / needs_review</span>
+      </div>
+      <div class="stategrid">
+        <div class="statecard">
+          <h3><span class="status s-ok">accepted</span></h3>
+          <p>No error flag, no ambiguous VAT, confidence at or above 0.70. The row is readable by the dashboard.</p>
+        </div>
+        <div class="statecard">
+          <h3><span class="status s-review">needs_review</span></h3>
+          <p>An error flag, ambiguous VAT, confidence below 0.70, or a critical field missing. A person checks the named field.</p>
+        </div>
+        <div class="statecard">
+          <h3><span class="status s-dup">duplicate</span></h3>
+          <p>The same source hash or the same issuer + invoice number is already stored. The document is recorded once; no shipment rows are inserted again.</p>
+        </div>
+        <div class="statecard">
+          <h3><span class="status s-fail">failed</span></h3>
+          <p>Extraction or parsing failed. The document row keeps the raw text for audit, with zero shipment rows.</p>
+        </div>
+      </div>
+      <p class="note">“Accepted” means accepted into the canonical Data Table, not posted to an ERP. There is no ERP in this challenge.</p>
+    </div>
+
+    <div class="tabpanel" id="fig-numbers" role="tabpanel" aria-labelledby="tab-fig-numbers" hidden>
+      <div class="tablegrid">
+        <div class="tablecard">
+          <h3>The September sample</h3>
+          <p class="count">36 rows · 2026-09-01 to 2026-09-30 · 25% VAT</p>
+          <table class="mini">
+            <tbody>
+              <tr><td>Pallets</td><td class="n">147</td></tr>
+              <tr><td>Hauling weight</td><td class="n">92,090 kg</td></tr>
+              <tr><td>Price ex VAT</td><td class="n">90,994.46</td></tr>
+              <tr><td>Price inc VAT</td><td class="n">113,743.07</td></tr>
+              <tr><td>Price per pallet ex VAT</td><td class="n">619.01</td></tr>
+              <tr><td>Price per hauling kg ex VAT</td><td class="n">0.9881</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="tablecard">
+          <h3>What one document costs to read</h3>
+          <p class="count">the moving parts in the ledger</p>
+          <table class="mini">
+            <tbody>
+              <tr><td>Vision calls</td><td class="n">1</td></tr>
+              <tr><td>Data Table writes</td><td class="n">1 + legs</td></tr>
+              <tr><td>Deterministic checks</td><td class="n">23</td></tr>
+              <tr><td>Values inferred</td><td class="n">0</td></tr>
+              <tr><td>Human steps</td><td class="n">only on review</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="chart">
+        <div class="legend2"><span><i class="fill k" style="display:inline-block;width:10px;height:10px;background:var(--know);border-radius:2px;margin-right:5px"></i>chargeable weight (used)</span><span><i style="display:inline-block;width:10px;height:10px;background:var(--human);border-radius:2px;margin-right:5px"></i>gross weight (not used)</span></div>
+        <div class="chart-row">
+          <div class="chart-label"><b>Västerås → Trollhättan</b>2 pallets · 1,600 kg</div>
+          <div class="bars">
+            <div class="bar"><span class="track"><span class="fill k" style="width:9.9%"></span></span><b>1.19</b></div>
+            <div class="bar"><span class="track"><span class="fill h" style="width:37.5%"></span></span><b>4.50</b></div>
+          </div>
+        </div>
+        <div class="chart-row">
+          <div class="chart-label"><b>Västerås → Västerås</b>2 pallets · 1,560 kg</div>
+          <div class="bars">
+            <div class="bar"><span class="track"><span class="fill k" style="width:6.3%"></span></span><b>0.76</b></div>
+            <div class="bar"><span class="track"><span class="fill h" style="width:12%"></span></span><b>1.44</b></div>
+          </div>
+        </div>
+        <div class="chart-row">
+          <div class="chart-label"><b>Linköping → Linköping</b>4 pallets · 3,120 kg</div>
+          <div class="bars">
+            <div class="bar"><span class="track"><span class="fill k" style="width:7.8%"></span></span><b>0.94</b></div>
+            <div class="bar"><span class="track"><span class="fill h" style="width:17.5%"></span></span><b>2.10</b></div>
+          </div>
+        </div>
+        <div class="chart-row">
+          <div class="chart-label"><b>Örebro → Örebro</b>6 pallets · 4,680 kg</div>
+          <div class="bars">
+            <div class="bar"><span class="track"><span class="fill k" style="width:15.5%"></span></span><b>1.86</b></div>
+            <div class="bar"><span class="track"><span class="fill h" style="width:88.4%"></span></span><b>10.61</b></div>
+          </div>
+        </div>
+        <p class="note">Invoice 3, price per kg in SEK. Using gross weight would call the Örebro leg 10.61 SEK/kg; the chargeable weight gives 1.86. The Excel column “Hauling weight” is the chargeable weight.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <p><b>This page describes how the Matmissionen document pipeline is designed to work, as of 5 December 2026.</b></p>
+  <p>Counts: 36 rows, 147 pallets, 92,090 kg, 90,994.46 SEK ex VAT and 113,743.07 SEK inc VAT from the September 2026 sample spreadsheet; 23 validation rules and 3 Data Tables from the plan; 17 nodes from <code>n8n/workflows/01-document-intake.ts</code>.</p>
+  <p>Made with the show-me skill.</p>
+</footer>
+
+</div>
+
+<script>
+(function(){
+  var root = document.documentElement;
+
+  // Theme: system by default, ?theme=light|dark forces one, the button cycles.
+  var btn = document.getElementById('theme');
+  var params = null;
+  try { params = new URLSearchParams(location.search); } catch(e) {}
+  var forced = params ? params.get('theme') : null;
+  if (forced === 'light' || forced === 'dark') root.dataset.theme = forced;
+  var stored = null;
+  try { stored = localStorage.getItem('matmissionen-theme'); } catch(e) {}
+  if (!forced && (stored === 'light' || stored === 'dark')) root.dataset.theme = stored;
+  function label(){
+    var dark = root.dataset.theme === 'dark' || (!root.dataset.theme && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    btn.textContent = dark ? 'Light' : 'Dark';
+    btn.setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme');
+  }
+  label();
+  btn.addEventListener('click', function(){
+    var dark = root.dataset.theme === 'dark' || (!root.dataset.theme && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    root.dataset.theme = dark ? 'light' : 'dark';
+    try { localStorage.setItem('matmissionen-theme', root.dataset.theme); } catch(e) {}
+    label();
+  });
+
+  // Tabs, scoped by data-tabs group.
+  document.querySelectorAll('[data-tabs]').forEach(function(group){
+    var tabs = Array.prototype.slice.call(group.querySelectorAll('.tab'));
+    var panels = Array.prototype.slice.call(group.querySelectorAll('.tabpanel'));
+    function select(tab){
+      tabs.forEach(function(t){
+        var on = t === tab;
+        t.setAttribute('aria-selected', on ? 'true' : 'false');
+        t.tabIndex = on ? 0 : -1;
+      });
+      panels.forEach(function(p){
+        p.hidden = p.id !== tab.dataset.target;
+      });
+    }
+    tabs.forEach(function(tab, i){
+      tab.addEventListener('click', function(){ select(tab); });
+      tab.addEventListener('keydown', function(e){
+        var next = null;
+        if (e.key === 'ArrowRight') next = tabs[(i + 1) % tabs.length];
+        if (e.key === 'ArrowLeft') next = tabs[(i - 1 + tabs.length) % tabs.length];
+        if (e.key === 'Home') next = tabs[0];
+        if (e.key === 'End') next = tabs[tabs.length - 1];
+        if (next){ e.preventDefault(); next.focus(); select(next); }
+      });
+    });
+  });
+
+  // Map routes.
+  var notes = {
+    all: 'The whole path on one page: a form in the browser, one Anthropic call, a deterministic judge in code, three Data Tables, a dashboard that reads them, and the repo that builds and publishes the workflow.',
+    intake: 'An upload starts at the form. The workflow reads the document type\u2019s prompt and schema, makes one Anthropic call, then writes a document row and one row per shipment. A duplicate stops before the shipment rows.',
+    stats: 'The stats webhook reads every document and shipment row, aggregates in code, and returns the dashboard as HTML (or JSON). The numbers move when a new row lands; nobody retypes them.',
+    review: 'A flagged row is a Data Table row, not an email. The staff filter status = needs_review, fix the named field, and save. The documents table highlighted here is where the row changes; the dashboard recalculates on the next request.',
+    extend: 'A new document type is one document_types row: match hints, schema, prompt, required fields and rules. The intake workflow is unchanged, and the same form, tables and dashboard serve the new type.'
+  };
+  var chips = Array.prototype.slice.call(document.querySelectorAll('.chip[data-route]'));
+  var note = document.getElementById('map-note');
+  function setRoute(name){
+    chips.forEach(function(c){ c.setAttribute('aria-pressed', c.dataset.route === name ? 'true' : 'false'); });
+    document.querySelectorAll('.route').forEach(function(el){
+      var routes = (el.getAttribute('data-route') || '').split(/\s+/);
+      var on = name === 'all' || routes.indexOf(name) !== -1;
+      el.classList.toggle('dim', !on);
+      el.classList.toggle('active', on);
+      if (el.classList.contains('node')) el.classList.toggle('sel', on);
+    });
+    note.textContent = notes[name] || '';
+  }
+  chips.forEach(function(c){ c.addEventListener('click', function(){ setRoute(c.dataset.route); }); });
+  setRoute('all');
+  var wantRoute = params && params.get('route');
+  if (wantRoute && notes[wantRoute]) setRoute(wantRoute);
+
+  // Invoice picker.
+  var picks = Array.prototype.slice.call(document.querySelectorAll('.pick[data-invoice]'));
+  var invs = Array.prototype.slice.call(document.querySelectorAll('.invgrid'));
+  picks.forEach(function(p){
+    p.addEventListener('click', function(){
+      picks.forEach(function(q){ q.setAttribute('aria-pressed', q === p ? 'true' : 'false'); });
+      invs.forEach(function(v){ v.hidden = v.id !== p.dataset.invoice; });
+    });
+  });
+  var wantInv = params && params.get('invoice');
+  if (wantInv) {
+    var wantPick = document.querySelector('.pick[data-invoice="' + wantInv + '"]');
+    if (wantPick) wantPick.click();
+  }
+
+  // Deep links: ?tab=<panel-id> selects that tab in its group.
+  var wantTab = params && params.get('tab');
+  if (wantTab) {
+    var panel = document.getElementById(wantTab);
+    var group = panel && panel.closest('[data-tabs]');
+    var tab = group && group.querySelector('.tab[data-target="' + wantTab + '"]');
+    if (tab) tab.click();
+  }
+})();
+</script>
+</body>
+</html>
