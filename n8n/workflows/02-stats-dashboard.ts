@@ -1322,7 +1322,7 @@ function buildDocAuditLog(doc, docShips) {
     pathSteps: pathSteps,
     assertions: assertions,
     shipmentsEvidence: shipmentsEvidence,
-    flags: dFlags.slice(0, 25),
+    flags: dFlags.slice(0, 100),
   };
 }
 
@@ -1342,7 +1342,7 @@ var docsForLog = scopedDocs.slice().sort(function (a, b) {
   return ib - ia;
 });
 var recentDocumentLogs = [];
-for (var rli = 0; rli < Math.min(5, docsForLog.length); rli++) {
+for (var rli = 0; rli < Math.min(50, docsForLog.length); rli++) {
   var ldoc = docsForLog[rli];
   var matchedShips = shipsByDocId[ldoc.documentId] || [];
   if (!matchedShips.length && ldoc.status === 'duplicate') {
@@ -1552,30 +1552,6 @@ if (insights.length > 0) {
   insightsHtml = '<section class="panel insights-panel"><h2>Key Insights</h2><ul>' + insItems.join('') + '</ul></section>';
 }
 
-var flagsDocHtml = '';
-if (flagsByDocument.length === 0) {
-  flagsDocHtml = '<p class="muted">No flagged documents.</p>';
-} else {
-  var fdBlocks = [];
-  for (var fbi = 0; fbi < flagsByDocument.length; fbi++) {
-    var fd = flagsByDocument[fbi];
-    var fList = [];
-    for (var fli = 0; fli < fd.flags.length; fli++) {
-      var fl = fd.flags[fli];
-      var sevClass = fl.severity === 'error' ? 'badge-error' : 'badge-warn';
-      fList.push('<li><span class="badge ' + sevClass + '">' + escHtml(fl.code) + '</span> ' + escHtml(fl.message) + '</li>');
-    }
-    fdBlocks.push(
-      '<div class="doc-flag-group">' +
-      '<div class="doc-flag-header"><strong>' + escHtml(fd.invoiceNumber || fd.sourceFile || fd.documentId) + '</strong>' +
-      ' <span class="muted">(' + escHtml(fd.sourceFile || '') + ' · ' + escHtml(fd.status || '') + ' · ' + fd.flagCount + ' flags)</span></div>' +
-      '<ul class="flag-list">' + fList.join('') + '</ul>' +
-      '</div>'
-    );
-  }
-  flagsDocHtml = fdBlocks.join('');
-}
-
 var flagsCodeHtml = '';
 if (flagsByCode.length === 0) {
   flagsCodeHtml = '<tr><td colspan="5" class="muted">No flags recorded</td></tr>';
@@ -1641,7 +1617,7 @@ function safeJsonForScript(v) {
 }
 
 var logBtnLabel = lastDocumentLog
-  ? ('Last Upload Log (' + (lastDocumentLog.invoiceNumber || lastDocumentLog.sourceFile || 'latest') + ' · ' + lastDocumentLog.status + ')')
+  ? ('Last Upload Log (' + (lastDocumentLog.invoiceNumber || lastDocumentLog.sourceFile || 'latest') + ' · ' + lastDocumentLog.status + ' · ' + lastDocumentLog.flagCount + ' flags)')
   : 'Last Upload Log';
 
 var modalScript = '<script>(function(){' +
@@ -1767,6 +1743,9 @@ var modalScript = '<script>(function(){' +
         'var fl=d.flags[fi];' +
         'var li=el("li");' +
         'li.appendChild(el("span","badge "+(fl.severity==="error"?"badge-error":"badge-warn"),fl.code));' +
+        (
+          'if(fl.shipmentId){li.appendChild(el("span","muted"," ["+fl.shipmentId+"]"));}'
+        ) +
         'li.appendChild(el("span",""," "+fl.message));' +
         'ul.appendChild(li);' +
       '}' +
@@ -1776,7 +1755,7 @@ var modalScript = '<script>(function(){' +
   'if(logSelect&&RECENT_LOGS){' +
     'for(var li=0;li<RECENT_LOGS.length;li++){' +
       'var ld=RECENT_LOGS[li];' +
-      'var opt=el("option","",""+(li===0?"Latest: ":"#"+(li+1)+": ")+(ld.sourceFile||"doc")+" ("+(ld.invoiceNumber||"no inv")+") — "+ld.status);' +
+      'var opt=el("option","",""+(li===0?"Latest: ":"#"+(li+1)+": ")+(ld.sourceFile||"doc")+" ("+(ld.invoiceNumber||"no inv")+") — "+ld.status+" · "+ld.flagCount+" flags");' +
       'opt.value=String(li);logSelect.appendChild(opt);' +
     '}' +
     'logSelect.addEventListener("change",function(){renderLog(Number(logSelect.value)||0);});' +
@@ -1971,8 +1950,7 @@ var html = '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
   '</div>' +
   '<section class="panel"><h2>Supplier Quality (by Company)</h2><table><thead><tr><th>Company</th><th class="num">Docs</th><th class="num">Shipments</th><th class="num">Pallets</th><th class="num">Hauling kg</th><th class="num">Ex VAT</th><th class="num">Cost/pal</th><th class="num">Cost/kg</th><th class="num">Flag rate</th></tr></thead><tbody>' + renderQualityRows(byCompany) + '</tbody></table></section>' +
   '<section class="panel"><h2>Carrier Quality (by Booked at)</h2><table><thead><tr><th>Booked at</th><th class="num">Docs</th><th class="num">Shipments</th><th class="num">Pallets</th><th class="num">Hauling kg</th><th class="num">Ex VAT</th><th class="num">Cost/pal</th><th class="num">Cost/kg</th><th class="num">Flag rate</th></tr></thead><tbody>' + renderQualityRows(byBookedAt) + '</tbody></table></section>' +
-  '<section class="panel"><h2>Flags by Document</h2>' + flagsDocHtml + '</section>' +
-  '<section class="panel"><h2>Flags by Code</h2><table><thead><tr><th>Code</th><th>Severity</th><th class="num">Count</th><th class="num">Docs</th><th>Example message</th></tr></thead><tbody>' + flagsCodeHtml + '</tbody></table></section>' +
+  '<section class="panel"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px"><h2 style="margin:0">Flags by Code</h2><button type="button" class="btn btn-sm" data-open-log="1">Inspect per-document flags &amp; logs &rarr;</button></div><table><thead><tr><th>Code</th><th>Severity</th><th class="num">Count</th><th class="num">Docs</th><th>Example message</th></tr></thead><tbody>' + flagsCodeHtml + '</tbody></table></section>' +
   energyHtml +
   '</div>' +
   '<div class="modal-backdrop" id="upload-modal" hidden role="dialog" aria-modal="true" aria-labelledby="upload-modal-title">' +
