@@ -33,6 +33,9 @@ yarn-error.log*
 # eval
 .claude/skills/eval/cache/
 
+# scratch explainers (show-me)
+scratch/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts
