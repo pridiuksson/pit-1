@@ -1620,16 +1620,47 @@ var logBtnLabel = lastDocumentLog
   ? ('Last Upload Log (' + (lastDocumentLog.invoiceNumber || lastDocumentLog.sourceFile || 'latest') + ' · ' + lastDocumentLog.status + ' · ' + lastDocumentLog.flagCount + ' flags)')
   : 'Last Upload Log';
 
+var apiAgentPrompt = [
+  'Build a frontend web app integrated with our live Matmissionen Document Trust & Transport Stats backend on n8n Cloud.',
+  '',
+  'First, read our self-describing OpenAPI 3.1.0 specification here:',
+  'https://matmissionen.app.n8n.cloud/webhook/matmissionen/stats?format=openapi',
+  '',
+  'Live endpoints to wire up:',
+  '1. Upload Document (POST multipart/form-data): https://matmissionen.app.n8n.cloud/form/matmissionen-intake',
+  '   - Fields: field-0 = binary file (PNG, JPG, JPEG, or PDF), field-1 = "transport_invoice" or "energy_bill"',
+  '   - Async processing takes ~5-15s. Snapshot (allNonDuplicateDocuments + duplicateDocuments) before upload, then poll GET ?format=json every 2.5s until the count increments.',
+  '2. Live Stats JSON (GET): https://matmissionen.app.n8n.cloud/webhook/matmissionen/stats?format=json',
+  '   - Returns headline KPIs (documents, shipments, pallets, haulingWeightKg, grossWeightKg, priceExVat, priceIncVat, costPerPalletExVat, costPerKgExVat), coverage denominators, byToCity/byFromCity, byCompany/byBookedAt supplier quality, plain-language insights, flagsByCode, energy separation, and recentDocumentLogs/lastDocumentLog execution traces.',
+  '3. Excel CSV Export (GET): https://matmissionen.app.n8n.cloud/webhook/matmissionen/stats?format=csv',
+  '   - Downloads a 16-column RFC-4180 Excel spreadsheet (Date of shipment through Flags).',
+  '4. Document Preview & Viewer (GET):',
+  '   - Lazy JSON thumbnail/data URL: https://matmissionen.app.n8n.cloud/webhook/matmissionen/stats?docPreview=<documentId>',
+  '   - Full-page viewer + download: https://matmissionen.app.n8n.cloud/webhook/matmissionen/stats?doc=<documentId>',
+  '',
+  'Requirements:',
+  '- Never fabricate missing fields: respect nulls, display coverage ratios next to cost/pallet and cost/kg, and surface plain-language trust flags alongside each document.',
+  '- Keep energy_bill metrics separate from transport pallet/kg KPIs.',
+].join('\\n');
+
 var modalScript = '<script>(function(){' +
   'var INTAKE_URL=' + safeJsonForScript(intakeUrl) + ';' +
   'var STATS_URL=' + safeJsonForScript(statsBaseUrl) + ';' +
   'var JSON_URL=' + safeJsonForScript(statsBaseUrl + '?format=json') + ';' +
+  'var OPENAPI_URL=' + safeJsonForScript(statsBaseUrl + '?format=openapi') + ';' +
   'var RECENT_LOGS=' + safeJsonForScript(recentDocumentLogs) + ';' +
   'var BASE_TOTAL=' + String(initialDocTotal) + ';' +
   'var BASE_DUPS=' + String(duplicateDocuments) + ';' +
   'var BASE_FAILED=' + String(failedDocuments) + ';' +
   'var modal=document.getElementById("upload-modal");' +
   'var logModal=document.getElementById("log-modal");' +
+  'var apiModal=document.getElementById("api-modal");' +
+  'var logTabDocBtn=document.getElementById("log-tab-doc-btn");' +
+  'var logTabCodesBtn=document.getElementById("log-tab-codes-btn");' +
+  'var logTabDocPanel=document.getElementById("log-tab-doc-panel");' +
+  'var logTabCodesPanel=document.getElementById("log-tab-codes-panel");' +
+  'var apiPromptBox=document.getElementById("api-prompt-box");' +
+  'var apiCopyStatus=document.getElementById("api-copy-status");' +
   'var logSelect=document.getElementById("log-doc-select");' +
   'var logBody=document.getElementById("log-body");' +
   'var form=document.getElementById("upload-form");' +
@@ -1761,19 +1792,59 @@ var modalScript = '<script>(function(){' +
     'logSelect.addEventListener("change",function(){renderLog(Number(logSelect.value)||0);});' +
   '}' +
   'function setStatus(msg,cls){statusEl.className="modal-status"+(cls?" "+cls:"");statusEl.textContent=msg;statusEl.hidden=!msg;}' +
-  'function openModal(){if(logModal)logModal.hidden=true;modal.hidden=false;setStatus("","");if(refreshEl)refreshEl.hidden=true;if(fileInput)fileInput.focus();}' +
+  'function switchLogTab(tab){' +
+    'var isCodes=(tab==="codes");' +
+    'if(logTabDocPanel)logTabDocPanel.hidden=isCodes;' +
+    'if(logTabCodesPanel)logTabCodesPanel.hidden=!isCodes;' +
+    'if(logTabDocBtn)logTabDocBtn.className="tab-btn"+(!isCodes?" active":"");' +
+    'if(logTabCodesBtn)logTabCodesBtn.className="tab-btn"+(isCodes?" active":"");' +
+  '}' +
+  'function copyText(text,label){' +
+    'function done(ok){' +
+      'if(!apiCopyStatus)return;' +
+      'apiCopyStatus.className="modal-status "+(ok?"ok":"warn");' +
+      'apiCopyStatus.textContent=ok?(label+" copied to clipboard!"):("Auto-copy blocked — copy manually: "+text.slice(0,120)+(text.length>120?"...":""));' +
+      'apiCopyStatus.hidden=false;' +
+    '}' +
+    'function legacyCopy(){' +
+      'try{' +
+        'var ta=document.createElement("textarea");' +
+        'ta.value=text;ta.setAttribute("readonly","");' +
+        'ta.style.position="fixed";ta.style.left="-9999px";ta.style.top="0";' +
+        'document.body.appendChild(ta);ta.focus();ta.select();' +
+        'var ok=document.execCommand("copy");' +
+        'document.body.removeChild(ta);' +
+        'if(!ok&&apiPromptBox&&text===apiPromptBox.value){apiPromptBox.focus();apiPromptBox.select();}' +
+        'done(ok);' +
+      '}catch(e){done(false);}' +
+    '}' +
+    'if(navigator.clipboard&&navigator.clipboard.writeText){' +
+      'navigator.clipboard.writeText(text).then(function(){done(true);}).catch(legacyCopy);' +
+    '}else{' +
+      'legacyCopy();' +
+    '}' +
+  '}' +
+  'function openModal(){if(logModal)logModal.hidden=true;if(apiModal)apiModal.hidden=true;modal.hidden=false;setStatus("","");if(refreshEl)refreshEl.hidden=true;if(fileInput)fileInput.focus();}' +
   'function closeModal(){if(busy)return;modal.hidden=true;if(pollTimer){clearTimeout(pollTimer);pollTimer=null;}}' +
-  'function openLogModal(){if(!logModal)return;modal.hidden=true;renderLog(logSelect?Number(logSelect.value)||0:0);logModal.hidden=false;}' +
+  'function openLogModal(tab){if(!logModal)return;modal.hidden=true;if(apiModal)apiModal.hidden=true;switchLogTab(tab||"doc");renderLog(logSelect?Number(logSelect.value)||0:0);logModal.hidden=false;}' +
   'function closeLogModal(){if(logModal)logModal.hidden=true;}' +
+  'function openApiModal(){if(!apiModal)return;modal.hidden=true;if(logModal)logModal.hidden=true;if(apiCopyStatus)apiCopyStatus.hidden=true;apiModal.hidden=false;}' +
+  'function closeApiModal(){if(apiModal)apiModal.hidden=true;}' +
   'document.addEventListener("click",function(e){' +
     'var t=e.target;' +
     'if(!t)return;' +
     'if(t.getAttribute&&t.getAttribute("data-open-upload")==="1"){openModal();return;}' +
-    'if(t.getAttribute&&t.getAttribute("data-open-log")==="1"){openLogModal();return;}' +
+    'if(t.getAttribute&&t.getAttribute("data-open-log")==="1"){openLogModal(t.getAttribute("data-log-tab")||"doc");return;}' +
+    'if(t.getAttribute&&t.getAttribute("data-open-api")==="1"){openApiModal();return;}' +
+    'if(t.id==="log-tab-doc-btn"){switchLogTab("doc");return;}' +
+    'if(t.id==="log-tab-codes-btn"){switchLogTab("codes");return;}' +
+    'if(t.id==="copy-ai-prompt"&&apiPromptBox){copyText(apiPromptBox.value,"AI agent prompt");return;}' +
+    'if(t.id==="copy-openapi-url"){copyText(OPENAPI_URL,"OpenAPI Spec URL");return;}' +
     'if(t.id==="upload-close"||t.id==="upload-cancel"||t===modal){closeModal();}' +
     'if(t.id==="log-close"||t.id==="log-cancel"||t===logModal){closeLogModal();}' +
+    'if(t.id==="api-close"||t.id==="api-cancel"||t===apiModal){closeApiModal();}' +
   '});' +
-  'document.addEventListener("keydown",function(e){if(e.key==="Escape"){if(modal&&!modal.hidden)closeModal();if(logModal&&!logModal.hidden)closeLogModal();}});' +
+  'document.addEventListener("keydown",function(e){if(e.key==="Escape"){if(modal&&!modal.hidden)closeModal();if(logModal&&!logModal.hidden)closeLogModal();if(apiModal&&!apiModal.hidden)closeApiModal();}});' +
   'if(window.location.search&&window.location.search.indexOf("showLog=1")!==-1){openLogModal();}' +
   'if(fileInput){fileInput.addEventListener("change",function(){' +
     'var f=fileInput.files&&fileInput.files[0];' +
@@ -1922,15 +1993,23 @@ var html = '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
   '.log-tbl-wrap{overflow-x:auto;border:1px solid #e4e7eb;border-radius:8px}' +
   '.log-tbl{width:100%;font-size:12px}' +
   '.mono-sm{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:#334e68}' +
+  '.tab-bar{display:flex;gap:8px;border-bottom:1px solid #d9e2ec;padding-bottom:8px;margin-bottom:10px;flex-wrap:wrap}' +
+  '.tab-btn{padding:6px 12px;border-radius:6px;border:1px solid #cbd2d9;background:#fff;color:#334e68;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit}' +
+  '.tab-btn.active{background:#0f291e;border-color:#0f291e;color:#fff}' +
+  '.api-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin:10px 0 14px}' +
+  '.api-card{border:1px solid #d9e2ec;border-radius:8px;padding:10px 12px;background:#f8fafc}' +
+  '.api-method{display:inline-block;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:700;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#dbeafe;color:#1e40af;margin-right:6px}' +
+  '.api-method.post{background:#dcfce7;color:#166534}' +
+  '.prompt-box{width:100%;box-sizing:border-box;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.45;padding:10px 12px;border:1px solid #cbd2d9;border-radius:8px;background:#0f172a;color:#e2e8f0;resize:vertical}' +
   '</style></head><body><div class="wrap">' +
   '<div class="header"><div><h1>Matmissionen — Document Trust &amp; Transport Dashboard</h1>' +
   '<div class="subtitle">Deterministic KPIs from canonical Data Tables' + (batchId ? (' · Batch: ' + escHtml(batchId)) : '') + '</div></div>' +
   '<div class="actions">' +
   '<button type="button" class="btn btn-primary" data-open-upload="1">+ Upload Document</button>' +
-  '<button type="button" class="btn" data-open-log="1" title="Open pipeline execution trace &amp; verification assertions for the latest uploaded document">' + escHtml(logBtnLabel) + '</button>' +
+  '<button type="button" class="btn" data-open-log="1" title="Open pipeline execution trace, verification assertions, per-document flags, and Flags by Code">' + escHtml(logBtnLabel) + '</button>' +
   '<a class="btn" href="' + escHtml(csvUrl) + '" download="matmissionen-shipments.csv" title="Download all active transport shipments as an Excel-compatible spreadsheet (.csv)">Download CSV</a>' +
   '<a class="btn" href="' + escHtml(jsonUrl) + '" title="Open machine-readable JSON feed (?format=json) for integrations &amp; audit checks">JSON API</a>' +
-  '<a class="btn" href="?format=openapi" target="_blank" rel="noopener noreferrer" title="Open OpenAPI 3.1 JSON spec documenting Upload, JSON, 16-col CSV &amp; Preview endpoints for any AI assistant or frontend">OpenAPI Spec</a>' +
+  '<button type="button" class="btn" data-open-api="1" title="Open API endpoints overview &amp; ready-to-copy prompt for your AI assistant or custom app">OpenAPI Spec</button>' +
   '</div></div>' +
   emptyBanner +
   '<div class="cards">' +
@@ -1950,7 +2029,6 @@ var html = '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
   '</div>' +
   '<section class="panel"><h2>Supplier Quality (by Company)</h2><table><thead><tr><th>Company</th><th class="num">Docs</th><th class="num">Shipments</th><th class="num">Pallets</th><th class="num">Hauling kg</th><th class="num">Ex VAT</th><th class="num">Cost/pal</th><th class="num">Cost/kg</th><th class="num">Flag rate</th></tr></thead><tbody>' + renderQualityRows(byCompany) + '</tbody></table></section>' +
   '<section class="panel"><h2>Carrier Quality (by Booked at)</h2><table><thead><tr><th>Booked at</th><th class="num">Docs</th><th class="num">Shipments</th><th class="num">Pallets</th><th class="num">Hauling kg</th><th class="num">Ex VAT</th><th class="num">Cost/pal</th><th class="num">Cost/kg</th><th class="num">Flag rate</th></tr></thead><tbody>' + renderQualityRows(byBookedAt) + '</tbody></table></section>' +
-  '<section class="panel"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px"><h2 style="margin:0">Flags by Code</h2><button type="button" class="btn btn-sm" data-open-log="1">Inspect per-document flags &amp; logs &rarr;</button></div><table><thead><tr><th>Code</th><th>Severity</th><th class="num">Count</th><th class="num">Docs</th><th>Example message</th></tr></thead><tbody>' + flagsCodeHtml + '</tbody></table></section>' +
   energyHtml +
   '</div>' +
   '<div class="modal-backdrop" id="upload-modal" hidden role="dialog" aria-modal="true" aria-labelledby="upload-modal-title">' +
@@ -1966,13 +2044,46 @@ var html = '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
   '</form></div></div>' +
   '<div class="modal-backdrop" id="log-modal" hidden role="dialog" aria-modal="true" aria-labelledby="log-modal-title">' +
   '<div class="modal-card modal-wide">' +
-  '<div class="modal-head"><h2 id="log-modal-title">Document Processing &amp; Verification Log</h2><button type="button" class="modal-close" id="log-close" aria-label="Close">&times;</button></div>' +
-  '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:6px">' +
-  '<label for="log-doc-select" style="font-size:12px;font-weight:600;color:#486581">Inspect upload:</label>' +
-  '<select id="log-doc-select" style="max-width:440px"></select>' +
+  '<div class="modal-head"><h2 id="log-modal-title">Audit Log &amp; Trust Flags</h2><button type="button" class="modal-close" id="log-close" aria-label="Close">&times;</button></div>' +
+  '<div class="tab-bar">' +
+  '<button type="button" class="tab-btn active" id="log-tab-doc-btn">Document Execution Log</button>' +
+  '<button type="button" class="tab-btn" id="log-tab-codes-btn">Flags by Code (' + flagsByCode.length + ')</button>' +
   '</div>' +
-  '<div id="log-body" class="log-scroll"></div>' +
+  '<div id="log-tab-doc-panel" class="log-scroll">' +
+  '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px">' +
+  '<label for="log-doc-select" style="font-size:12px;font-weight:600;color:#486581">Inspect upload:</label>' +
+  '<select id="log-doc-select" style="max-width:480px"></select>' +
+  '</div>' +
+  '<div id="log-body"></div>' +
+  '</div>' +
+  '<div id="log-tab-codes-panel" class="log-scroll" hidden>' +
+  '<h3 class="log-sec-title" style="margin-top:4px">Flags by Code (Across All Active Documents)</h3>' +
+  '<div class="log-tbl-wrap"><table><thead><tr><th>Code</th><th>Severity</th><th class="num">Count</th><th class="num">Docs</th><th>Example message</th></tr></thead><tbody>' + flagsCodeHtml + '</tbody></table></div>' +
+  '</div>' +
   '<div class="modal-foot"><button type="button" class="btn" id="log-cancel">Close</button></div>' +
+  '</div></div>' +
+  '<div class="modal-backdrop" id="api-modal" hidden role="dialog" aria-modal="true" aria-labelledby="api-modal-title">' +
+  '<div class="modal-card modal-wide">' +
+  '<div class="modal-head"><h2 id="api-modal-title">Matmissionen OpenAPI &amp; AI Integration Guide</h2><button type="button" class="modal-close" id="api-close" aria-label="Close">&times;</button></div>' +
+  '<div class="log-scroll">' +
+  '<p class="muted" style="margin:0 0 8px">Plug this live n8n Cloud backend into any custom frontend, spreadsheet workflow, or AI coding agent using the endpoints below.</p>' +
+  '<div class="api-grid">' +
+  '<div class="api-card"><div><span class="api-method post">POST</span><strong>/form/matmissionen-intake</strong></div><div class="muted" style="margin-top:4px">Upload a carrier invoice or energy bill (<code>field-0</code> PNG/JPG/PDF + <code>field-1</code> documentType). Runs vision extraction + deterministic checks.</div></div>' +
+  '<div class="api-card"><div><span class="api-method">GET</span><strong>?format=json</strong></div><div class="muted" style="margin-top:4px">Returns headline KPIs, coverage denominators, city/supplier breakdowns, insights, flags, and <code>lastDocumentLog</code> traces.</div></div>' +
+  '<div class="api-card"><div><span class="api-method">GET</span><strong>?format=csv</strong></div><div class="muted" style="margin-top:4px">Exports an Excel-ready 16-column RFC-4180 CSV spreadsheet of active shipments with formula-injection protection.</div></div>' +
+  '<div class="api-card"><div><span class="api-method">GET</span><strong>?doc=&lt;id&gt; &amp; ?docPreview=&lt;id&gt;</strong></div><div class="muted" style="margin-top:4px">Opens the full-page invoice viewer + download (<code>?doc=</code>) or fetches lazy preview JSON (<code>?docPreview=</code>).</div></div>' +
+  '</div>' +
+  '<h3 class="log-sec-title">Ready-to-Copy Prompt for Your AI Assistant / Frontend Builder</h3>' +
+  '<textarea id="api-prompt-box" class="prompt-box" readonly rows="11">' + escHtml(apiAgentPrompt) + '</textarea>' +
+  '<div id="api-copy-status" class="modal-status" hidden></div>' +
+  '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' +
+  '<button type="button" class="btn btn-primary" id="copy-ai-prompt">Copy AI Agent Prompt</button>' +
+  '<button type="button" class="btn" id="copy-openapi-url">Copy OpenAPI Spec URL</button>' +
+  '<a class="btn" href="?format=openapi" target="_blank" rel="noopener noreferrer">Open Raw OpenAPI JSON &#8599;</a>' +
+  '<a class="btn" href="' + escHtml(jsonUrl) + '" target="_blank" rel="noopener noreferrer">Open Live JSON &#8599;</a>' +
+  '</div>' +
+  '</div>' +
+  '<div class="modal-foot"><button type="button" class="btn" id="api-cancel">Close</button></div>' +
   '</div></div>' +
   modalScript +
   '</body></html>';
