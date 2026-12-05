@@ -1,0 +1,30 @@
+{
+  "document": {
+    "documentType": "energy_bill",
+    "issuer": "Vattenfall Kundservice AB",
+    "invoiceNumber": "EB-2026-0910",
+    "invoiceDate": "2026-10-05",
+    "currency": "SEK",
+    "printedTotalExVat": 4200.0,
+    "printedTotalIncVat": 5250.0,
+    "shipmentCount": 0,
+    "totalPallets": 0,
+    "totalHaulingWeightKg": 0,
+    "status": "accepted"
+  },
+  "energyDetails": {
+    "periodStart": "2026-09-01",
+    "periodEnd": "2026-09-30",
+    "meterPoint": "735999100001234567",
+    "kwh": 3500,
+    "vatRate": 0.25,
+    "vatAmount": 1050.0
+  },
+  "shipments": [],
+  "requiredFlagCodes": [],
+  "forbiddenFlagCodes": [
+    "UNKNOWN_DOCUMENT_TYPE",
+    "SHIPMENT_TOTAL_MISSING",
+    "EXTRACTION_PARSE_FAILED"
+  ]
+}

@@ -1,0 +1,3114 @@
+{
+  "id": "3sstoZjxxcwwhTYR",
+  "name": "Matmissionen document intake",
+  "description": "Form upload -> DeepSeek V4.1 Flash (Academic Cloud) + Anthropic PDF -> deterministic validation -> Data Tables",
+  "active": true,
+  "activeVersionId": "9c6c7d96-5f96-429b-b8e5-0999665ff176",
+  "createdAt": "2026-12-05T12:38:54.749Z",
+  "updatedAt": "2026-12-05T13:58:15.812Z",
+  "isArchived": false,
+  "versionId": "9c6c7d96-5f96-429b-b8e5-0999665ff176",
+  "versionCounter": 6,
+  "sourceWorkflowId": null,
+  "triggerCount": 1,
+  "nodes": [
+    {
+      "id": "024b9e55-2690-45b7-8673-72d174a1ea40",
+      "name": "Upload invoice",
+      "webhookId": "391cac98-357a-4b36-a18e-b8a32b38969b",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.8,
+      "position": [
+        0,
+        32
+      ],
+      "parameters": {
+        "formTitle": "Matmissionen invoice intake",
+        "formDescription": "Upload a transport invoice (PNG, JPG, or PDF). The workflow reads it, checks it, and flags anything it cannot trust.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Invoice file",
+              "fieldName": "data",
+              "fieldType": "file",
+              "multipleFiles": false,
+              "acceptFileTypes": "png,jpg,jpeg,pdf",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Document type",
+              "fieldName": "documentType",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "transport_invoice"
+                  },
+                  {
+                    "option": "energy_bill"
+                  }
+                ]
+              },
+              "defaultValue": "transport_invoice",
+              "requiredField": true
+            }
+          ]
+        },
+        "responseMode": "onReceived",
+        "options": {
+          "path": "matmissionen-intake",
+          "respondWithOptions": {
+            "values": {
+              "respondWith": "text",
+              "formSubmittedText": "Invoice received. Processing it now. Open the Matmissionen Data Tables to see the result and any flags."
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "477a61db-9d4b-4a0b-ae39-b8f1b13378ee",
+      "name": "Prepare file",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        32
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const crypto = require('crypto');\nconst item = $input.first();\nconst binObj = (item && item.binary && typeof item.binary === 'object') ? item.binary : {};\nconst binKey = binObj.data ? 'data' : Object.keys(binObj)[0];\nif (!binKey || !binObj[binKey]) {\n  return [{\n    json: {\n      ...(item && item.json ? item.json : {}),\n      configError: 'MISSING_FILE',\n      sourceFile: 'missing-file',\n      mimeType: 'application/octet-stream',\n      fileSize: 0,\n      sourceHash: 'missing-' + Date.now(),\n      documentTypeHint: (item && item.json && item.json.documentType) || 'transport_invoice',\n      previewDataUrl: null,\n    },\n  }];\n}\nconst bin = binObj[binKey];\nconst buffer = await this.helpers.getBinaryDataBuffer(0, binKey);\nconst sourceHash = crypto.createHash('sha256').update(buffer).digest('hex');\nconst mimeLower = String(bin.mimeType || 'application/octet-stream').split(';')[0].trim().toLowerCase() || 'application/octet-stream';\nconst isPreviewableMime = /^image\\/(png|jpeg|jpg|webp|gif)$/.test(mimeLower) || mimeLower === 'application/pdf';\nconst previewDataUrl = (isPreviewableMime && buffer.length <= 450000)\n  ? ('data:' + mimeLower + ';base64,' + buffer.toString('base64'))\n  : null;\nreturn [{\n  json: {\n    ...(item && item.json ? item.json : {}),\n    sourceFile: bin.fileName || 'unknown',\n    mimeType: mimeLower,\n    fileSize: buffer.length,\n    sourceHash,\n    documentTypeHint: (item && item.json && item.json.documentType) || 'transport_invoice',\n    previewDataUrl,\n  },\n  binary: { data: bin },\n}];"
+      }
+    },
+    {
+      "id": "481272b1-34fb-4c9b-86e0-2629a36b909a",
+      "name": "Get document type",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        448,
+        32
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "2RYCzXgNBlaSoNC8"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "typeKey",
+              "condition": "eq",
+              "keyValue": "={{ $json.documentTypeHint }}"
+            }
+          ]
+        },
+        "returnAll": false,
+        "limit": 1
+      }
+    },
+    {
+      "id": "7fb96eda-520e-43ea-a642-97d4851dc9c7",
+      "name": "Prompt config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        32
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const meta = $('Prepare file').first().json;\nconst bin = $('Prepare file').first().binary;\nconst row = $input.first().json;\nif (!row || !row.typeKey || row.enabled === false) {\n  return [{\n    json: {\n      ...meta,\n      configError: 'UNKNOWN_DOCUMENT_TYPE',\n      prompt: '',\n      schemaObject: null,\n      requiredFields: null,\n      validationRules: null,\n      documentType: meta.documentTypeHint || null,\n    },\n    binary: bin,\n  }];\n}\nreturn [{\n  json: {\n    ...meta,\n    configError: meta.configError || '',\n    prompt: String(row.prompt || ''),\n    schemaObject: row.schema_object,\n    requiredFields: row.requiredFields_object,\n    validationRules: row.validationRules_object,\n    documentType: row.typeKey,\n  },\n  binary: bin,\n}];"
+      }
+    },
+    {
+      "id": "bcd7dde9-0342-449c-9f0d-b0bbe2527269",
+      "name": "Has config error?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        896,
+        32
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.configError || \"\" }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "42d3dc01-e5ea-46b2-a973-56b341efc213",
+      "name": "Validate and build rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2688,
+        112
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const input = $input.first().json;\nconst meta = input.meta || input;\nconst extraction = (input.extraction && typeof input.extraction === 'object' && !Array.isArray(input.extraction)) ? input.extraction : {};\nconst parseError = input.parseError || null;\n\nconst strOrNull = (v) => {\n  if (typeof v === 'string') {\n    const t = v.trim();\n    return t || null;\n  }\n  if (typeof v === 'number' && isFinite(v)) return String(v);\n  return null;\n};\nconst num = (v) => {\n  if (typeof v === 'number' && isFinite(v)) return v;\n  if (typeof v === 'string' && v.trim() !== '') {\n    let s = v.replace(/\\b(SEK|KR)\\b/gi, '').replace(/[\\s\\u00A0]/g, '');\n    if (/,\\d{1,2}$/.test(s)) {\n      s = s.replace(/\\./g, '').replace(',', '.');\n    } else {\n      s = s.replace(/,/g, '');\n    }\n    if (!/[0-9]/.test(s)) return null;\n    const n = Number(s);\n    if (isFinite(n)) return n;\n  }\n  return null;\n};\nconst numOrNull = (v) => { const n = num(v); return n === null ? null : n; };\nconst isValidIso = (iso) => {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(iso)) return false;\n  const d = new Date(iso + 'T12:00:00Z');\n  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso;\n};\nconst normDate = (v) => {\n  if (!v) return null;\n  const s = String(v).trim();\n  let iso = null;\n  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) iso = s;\n  else if (/^\\d{6}$/.test(s)) iso = '20' + s.slice(0, 2) + '-' + s.slice(2, 4) + '-' + s.slice(4, 6);\n  else {\n    const dmy = s.match(/^(\\d{1,2})[./-](\\d{1,2})[./-](\\d{4})$/);\n    if (dmy) iso = dmy[3] + '-' + dmy[2].padStart(2, '0') + '-' + dmy[1].padStart(2, '0');\n  }\n  return (iso && isValidIso(iso)) ? iso : null;\n};\nconst normCity = (v) => {\n  const str = strOrNull(v);\n  if (!str) return null;\n  let s = str.split('/')[0].trim();\n  s = s.replace(/^(Matmissionen|Matmission|Matcentralen|Stockholms Stadsmission)\\s+/i, '').trim();\n  s = s.replace(/\\s+(Stadsmissionen|Stadsmission|Matmissionen|Matmission|Matcentralen).*$/i, '').trim();\n  if (/^trollhättans$/i.test(s)) s = 'Trollhättan';\n  if (s && s === s.toUpperCase()) {\n    s = s.split(/([\\s-]+)/).map(p => (/^[A-ZÅÄÖ]+$/.test(p) ? p.charAt(0).toUpperCase() + p.slice(1).toLowerCase() : p)).join('');\n  }\n  return s || null;\n};\nconst fromRef = (ref) => {\n  if (!ref) return null;\n  const m = String(ref).match(/Mm\\s+([^\\s,]+)/i);\n  if (!m) return null;\n  const c = normCity(m[1]);\n  return (c && !/^\\d+$/.test(c)) ? c : null;\n};\nconst cityNoise = new Set(['MATCENTRALEN', 'MATMISSIONEN', 'MATMISSION', 'LOM', 'AB', 'STADSMISSION', 'STADSMISSIONEN', 'STOCKHOLMS', 'SVERIGE', 'SUPPLIER', 'HAULER', 'TRANSPORT', 'LOGISTIK', 'KUND', 'AVSANDARE', 'AVSÄNDARE', 'MOTTAGARE', 'FRAN', 'FRÅN', 'TILL', 'OCH', 'FRAKT', 'PALL']);\nconst cityFromEvidence = (ev) => {\n  if (!ev || !ev.fromTo) return null;\n  const raw = String(ev.fromTo).trim();\n  if (/^frakt\\b/i.test(raw)) return null;\n  const parts = raw.split('/');\n  if (parts.length < 2 || !parts[0].trim() || !parts[1].trim()) return null;\n  const tokens = parts[0].toUpperCase().replace(/[^A-ZÅÄÖ0-9 -]/g, ' ').split(/\\s+/).filter(Boolean);\n  const candidates = tokens.filter(t => !cityNoise.has(t) && t.length >= 4 && !/^\\d+$/.test(t));\n  return candidates.length ? candidates[candidates.length - 1] : null;\n};\nconst titleCity = (c) => c ? c.charAt(0).toUpperCase() + c.slice(1).toLowerCase() : null;\nconst daysBetween = (a, b) => Math.abs((new Date(a).getTime() - new Date(b).getTime()) / 86400000);\nconst flag = (arr, code, severity, field, message, evidence) => {\n  arr.push({ code, severity, field: field || null, message, evidence: evidence || null });\n};\n\nconst REVIEW_CODES = new Set([\n  'VAT_MISMATCH',\n  'UNIT_MISMATCH',\n  'WEIGHT_MISSING',\n  'DATE_CLUSTER_OUTLIER',\n  'LOW_CONFIDENCE',\n  'EXTRACTION_PARSE_FAILED',\n  'INVOICE_NUMBER_MISSING',\n  'SHIPMENT_TOTAL_MISSING',\n  'LINE_SUM_MISMATCH',\n  'ZERO_OR_NEGATIVE',\n  'UNKNOWN_DOCUMENT_TYPE',\n  'CURRENCY_MISMATCH',\n]);\nconst needsReview = (flags) => flags.some(f => f.severity === 'error' || REVIEW_CODES.has(f.code));\n\nlet rules = {};\ntry {\n  rules = typeof meta.validationRules === 'string'\n    ? JSON.parse(meta.validationRules || '{}')\n    : (meta.validationRules || {});\n} catch (e) {\n  rules = {};\n}\nconst defaultVatRate = numOrNull(rules.defaultVatRate) ?? 0.25;\nconst maxPricePerKg = numOrNull(rules.maxPricePerKg) ?? 10;\nconst minPricePerKg = numOrNull(rules.minPricePerKg) ?? 0.1;\nconst maxPricePerPallet = numOrNull(rules.maxPricePerPallet) ?? 5000;\nconst minPricePerPallet = numOrNull(rules.minPricePerPallet) ?? 50;\nconst maxWeightPerPallet = numOrNull(rules.maxWeightPerPallet) ?? 2000;\nconst minWeightPerPallet = numOrNull(rules.minWeightPerPallet) ?? 50;\nconst dateOutlierDays = numOrNull(rules.dateOutlierDays) ?? 90;\nconst confidenceThreshold = numOrNull(rules.confidenceThreshold) ?? 0.7;\n\nconst sourceHash = meta.sourceHash || 'unknown';\nconst documentId = sourceHash.slice(0, 16);\nconst documentType = meta.documentType || extraction.documentType || 'transport_invoice';\nconst isPdfMeta = /pdf/i.test(String(meta.mimeType || '')) || /\\.pdf$/i.test(String(meta.sourceFile || ''));\nconst baseTrace = input.trace || meta.pipelineTrace || {\n  route: meta.configError ? 'config_error' : (isPdfMeta ? 'pdf' : 'image'),\n  mimeType: meta.mimeType || null,\n  fileSizeBytes: meta.fileSize || null,\n  model: meta.configError ? null : (isPdfMeta ? 'claude-sonnet-5' : 'deepseek-v4.1-flash-1017'),\n  provider: meta.configError ? null : (isPdfMeta ? 'Anthropic document: analyze' : 'Academic Cloud DeepSeek Vision'),\n  preprocessing: [],\n};\nconst pipelineAudit = {\n  route: baseTrace.route,\n  mimeType: baseTrace.mimeType,\n  fileSizeBytes: baseTrace.fileSizeBytes,\n  model: baseTrace.model,\n  provider: baseTrace.provider,\n  preprocessing: Array.isArray(baseTrace.preprocessing) ? baseTrace.preprocessing : [],\n  configLoaded: !meta.configError,\n  documentType,\n  processedAt: new Date().toISOString(),\n  previewDataUrl: (typeof meta.previewDataUrl === 'string' && meta.previewDataUrl.startsWith('data:')) ? meta.previewDataUrl : null,\n  checksExecuted: [\n    'json_schema_parse',\n    'printed_evidence_grounding',\n    'swedish_date_normalization',\n    'pallet_sum_excluding_engangspall',\n    'chargeable_weight_vs_gross',\n    'vat_basis_and_math_reconciliation',\n    'date_cluster_outlier_check',\n    'zero_guessing_null_preservation',\n  ],\n};\n\nif (meta.configError === 'UNKNOWN_DOCUMENT_TYPE' || meta.configError === 'MISSING_FILE') {\n  const flags = [];\n  const errCode = meta.configError === 'MISSING_FILE' ? 'EXTRACTION_PARSE_FAILED' : 'UNKNOWN_DOCUMENT_TYPE';\n  const errMsg = meta.configError === 'MISSING_FILE'\n    ? 'No file uploaded: ensure the multipart form uses field name \"field-0\" (or attaches a PNG/JPG/PDF binary).'\n    : ('Unknown or unconfigured document type \"' + (meta.documentType || 'unknown') + '\" for ' + (meta.sourceFile || 'the document') + '.');\n  flag(flags, errCode, 'error', 'documentType', errMsg, meta.documentType || null);\n  return [{ json: {\n    documentRow: {\n      documentId,\n      documentType: meta.documentType || 'unknown',\n      sourceFile: meta.sourceFile || null,\n      sourceHash,\n      invoiceKey: 'unknown|' + sourceHash,\n      batchId: meta.batchId || null,\n      issuer: null,\n      invoiceNumber: null,\n      invoiceDate: null,\n      currency: null,\n      printedTotalExVat: null,\n      printedTotalIncVat: null,\n      shipmentCount: 0,\n      totalPallets: 0,\n      totalHaulingWeightKg: 0,\n      confidence: 0,\n      status: 'failed',\n      flags_object: JSON.stringify(flags),\n      rawExtraction_object: JSON.stringify({ configError: meta.configError, documentType: meta.documentType || null, _pipeline: pipelineAudit }),\n    },\n    shipmentRows: [],\n  } }];\n}\n\nif (parseError) {\n  const flags = [];\n  flag(flags, 'EXTRACTION_PARSE_FAILED', 'error', 'document',\n    'Could not process extraction for ' + (meta.sourceFile || 'the document') + ': ' + parseError,\n    String(input.rawText || parseError || '').slice(0, 500));\n  return [{ json: {\n    documentRow: {\n      documentId,\n      documentType,\n      sourceFile: meta.sourceFile || null,\n      sourceHash,\n      invoiceKey: 'unknown|' + sourceHash,\n      batchId: meta.batchId || null,\n      issuer: null,\n      invoiceNumber: null,\n      invoiceDate: null,\n      currency: null,\n      printedTotalExVat: null,\n      printedTotalIncVat: null,\n      shipmentCount: 0,\n      totalPallets: 0,\n      totalHaulingWeightKg: 0,\n      confidence: 0,\n      status: 'failed',\n      flags_object: JSON.stringify(flags),\n      rawExtraction_object: JSON.stringify({ parseError, rawText: input.rawText || '', _pipeline: pipelineAudit }),\n    },\n    shipmentRows: [],\n  } }];\n}\n\nconst documentConfidence = numOrNull(extraction.documentConfidence);\nconst lowConfidence = documentConfidence !== null && documentConfidence < confidenceThreshold;\n\nif (documentType === 'energy_bill') {\n  const issuer = strOrNull(extraction.issuer || extraction.supplier);\n  const invoiceNumber = strOrNull(extraction.invoiceNumber);\n  const invoiceDate = normDate(extraction.invoiceDate);\n  const currency = extraction.currency ? String(extraction.currency).trim().toUpperCase() : null;\n  const printedTotalExVat = numOrNull(extraction.printedTotalExVat ?? extraction.amountExVat);\n  const printedTotalIncVat = numOrNull(extraction.printedTotalIncVat ?? extraction.amountIncVat);\n  const kwh = numOrNull(extraction.kwh ?? extraction.kWh);\n  const invoiceKey = (issuer || 'unknown') + '|' + (invoiceNumber || sourceHash);\n  const docFlags = [];\n\n  if (!invoiceNumber) flag(docFlags, 'INVOICE_NUMBER_MISSING', 'error', 'invoiceNumber',\n    'The invoice number is missing from ' + (meta.sourceFile || 'the energy bill') + '.', null);\n  if (!invoiceDate) flag(docFlags, 'INVOICE_DATE_MISSING', 'warning', 'invoiceDate',\n    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' has no invoice date printed.', null);\n  if (!issuer) flag(docFlags, 'ISSUER_NOT_FOUND', 'warning', 'issuer',\n    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ': the supplier/issuer is not printed.', null);\n  if (printedTotalExVat === null && printedTotalIncVat === null) flag(docFlags, 'INVOICE_TOTAL_MISSING', 'warning', 'printedTotalExVat',\n    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' has no invoice total printed.', null);\n  if (currency && currency !== 'SEK') flag(docFlags, 'CURRENCY_MISMATCH', 'error', 'currency',\n    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' uses currency ' + currency + ', expected SEK.', currency);\n  if (kwh === null) flag(docFlags, 'KWH_MISSING', 'error', 'kwh',\n    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' has no kWh consumption printed.', null);\n  if (kwh !== null && kwh <= 0) flag(docFlags, 'ZERO_OR_NEGATIVE', 'error', 'kwh',\n    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' has non-positive kWh (' + kwh + ').', null);\n  if (printedTotalExVat !== null && printedTotalExVat <= 0) flag(docFlags, 'ZERO_OR_NEGATIVE', 'error', 'printedTotalExVat',\n    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' has non-positive ex-VAT amount (' + printedTotalExVat + ').', null);\n  if (printedTotalIncVat !== null && printedTotalIncVat <= 0) flag(docFlags, 'ZERO_OR_NEGATIVE', 'error', 'printedTotalIncVat',\n    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' has non-positive inc-VAT amount (' + printedTotalIncVat + ').', null);\n  if (lowConfidence) flag(docFlags, 'LOW_CONFIDENCE', 'warning', 'confidence',\n    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' extraction confidence (' + documentConfidence + ') is below threshold ' + confidenceThreshold + '.', null);\n\n  return [{ json: {\n    documentRow: {\n      documentId,\n      documentType,\n      sourceFile: meta.sourceFile || null,\n      sourceHash,\n      invoiceKey,\n      batchId: meta.batchId || null,\n      issuer,\n      invoiceNumber,\n      invoiceDate,\n      currency,\n      printedTotalExVat,\n      printedTotalIncVat,\n      shipmentCount: 0,\n      totalPallets: 0,\n      totalHaulingWeightKg: 0,\n      confidence: documentConfidence,\n      status: (needsReview(docFlags) || lowConfidence) ? 'needs_review' : 'accepted',\n      flags_object: JSON.stringify(docFlags),\n      rawExtraction_object: JSON.stringify({ ...extraction, _pipeline: pipelineAudit }),\n    },\n    shipmentRows: [],\n  } }];\n}\n\nconst invoiceNumber = strOrNull(extraction.invoiceNumber);\nconst issuer = strOrNull(extraction.issuer);\nconst invoiceDate = normDate(extraction.invoiceDate);\nconst currency = extraction.currency ? String(extraction.currency).trim().toUpperCase() : null;\nconst printedTotalExVat = numOrNull(extraction.printedTotalExVat);\nconst printedTotalIncVat = numOrNull(extraction.printedTotalIncVat);\nconst docVatRate = numOrNull(extraction.vatRate);\nconst invoiceKey = (issuer || 'unknown') + '|' + (invoiceNumber || sourceHash);\n\nconst docFlags = [];\nif (!invoiceNumber) flag(docFlags, 'INVOICE_NUMBER_MISSING', 'error', 'invoiceNumber',\n  'The invoice number is missing from ' + (meta.sourceFile || 'the document') + '.', null);\nif (!invoiceDate) flag(docFlags, 'INVOICE_DATE_MISSING', 'warning', 'invoiceDate',\n  'Invoice ' + (invoiceNumber || meta.sourceFile || '') + ' has no invoice date printed.', null);\nif (!issuer) flag(docFlags, 'ISSUER_NOT_FOUND', 'warning', 'issuer',\n  'Invoice ' + (invoiceNumber || meta.sourceFile || '') + ': the issuer/carrier is not printed, so Booked at cannot be filled.', null);\nif (printedTotalExVat === null && printedTotalIncVat === null) flag(docFlags, 'INVOICE_TOTAL_MISSING', 'warning', 'printedTotalExVat',\n  'Invoice ' + (invoiceNumber || meta.sourceFile || '') + ' has no invoice-level total printed.', null);\nif (currency && currency !== 'SEK') flag(docFlags, 'CURRENCY_MISMATCH', 'error', 'currency',\n  'Invoice ' + (invoiceNumber || meta.sourceFile || '') + ' uses currency ' + currency + ', expected SEK.', currency);\nif (lowConfidence) flag(docFlags, 'LOW_CONFIDENCE', 'warning', 'confidence',\n  'Invoice ' + (invoiceNumber || meta.sourceFile || '') + ' extraction confidence (' + documentConfidence + ') is below threshold ' + confidenceThreshold + '.', null);\n\nconst rawShipments = (Array.isArray(extraction.shipments) ? extraction.shipments : []).filter(s => s && typeof s === 'object' && !Array.isArray(s));\nconst shipmentRows = rawShipments.map((s, idx) => {\n  const sFlags = [];\n  const shipmentId = strOrNull(s.shipmentId);\n  const shipmentDate = normDate(s.shipmentDate);\n  const rawCompany = strOrNull(s.company);\n  const company = (rawCompany && /matmission|stadsmission|matcentralen/i.test(rawCompany)) ? null : rawCompany;\n  let fromCity = normCity(s.fromCity) || fromRef(s.reference);\n  const toCity = normCity(s.toCity);\n  if (\n    s.fromCitySource === 'explicit' &&\n    fromCity &&\n    toCity &&\n    fromCity.toLowerCase() === toCity.toLowerCase() &&\n    s.evidence &&\n    s.evidence.fromTo &&\n    /^frakt\\b/i.test(String(s.evidence.fromTo).trim()) &&\n    !fromRef(s.reference)\n  ) {\n    fromCity = null;\n  }\n  const evidenceCity = cityFromEvidence(s.evidence);\n  if (\n    evidenceCity &&\n    fromCity &&\n    String(normCity(fromCity)).toUpperCase() !== evidenceCity &&\n    evidenceCity !== String(toCity || '').toUpperCase() &&\n    (!rawCompany || evidenceCity !== rawCompany.toUpperCase())\n  ) {\n    const candidate = titleCity(evidenceCity);\n    flag(sFlags, 'FROM_CITY_CORRECTED_FROM_EVIDENCE', 'warning', 'fromCity',\n      'Shipment ' + (idx + 1) + ': extracted origin \"' + fromCity + '\" contradicts the printed evidence \"' + s.evidence.fromTo + '\"; using \"' + candidate + '\".', s.evidence.fromTo);\n    fromCity = candidate;\n  }\n  const bookedAt = strOrNull(s.bookedAt) || issuer || null;\n  const haulageContractor = strOrNull(s.haulageContractor);\n  const pallets = numOrNull(s.pallets);\n  const unit = s.unit ? String(s.unit).trim() : null;\n  const grossWeightKg = numOrNull(s.grossWeightKg);\n  const haulingWeightKg = numOrNull(s.haulingWeightKg);\n  const printedTotal = numOrNull(s.printedTotal);\n  const pricePrinted = numOrNull(s.pricePrinted);\n  const priceBasis = s.priceBasis || 'unknown';\n\n  const printedVatRateRaw = numOrNull(s.vatRate) ?? docVatRate;\n  let vatRate = printedVatRateRaw;\n  let vatAssumed = false;\n  if (vatRate !== null && vatRate > 1) vatRate = vatRate / 100;\n  if (vatRate === null) {\n    vatRate = defaultVatRate;\n    vatAssumed = true;\n  }\n\n  let priceExVat = numOrNull(s.priceExVat);\n  if (priceExVat === null && priceBasis === 'inc_vat') {\n    const incSource = numOrNull(s.priceIncVat) ?? printedTotal;\n    if (incSource !== null) priceExVat = Math.round((incSource / (1 + vatRate)) * 100) / 100;\n  }\n  if (priceExVat === null && printedTotal !== null) {\n    priceExVat = printedTotal;\n  }\n\n  const priceIncVat = priceExVat !== null ? Math.round(priceExVat * (1 + vatRate) * 100) / 100 : null;\n  const pricePerPalletExVat = (priceExVat !== null && pallets && pallets > 0) ? Math.round((priceExVat / pallets) * 100) / 100 : null;\n  const pricePerKgExVat = (priceExVat !== null && haulingWeightKg && haulingWeightKg > 0) ? Math.round((priceExVat / haulingWeightKg) * 10000) / 10000 : null;\n  const shipmentKey = invoiceKey + '|' + (shipmentId || [shipmentDate, fromCity, toCity, pallets, haulingWeightKg, printedTotal].join('|'));\n\n  if (!shipmentDate) flag(sFlags, 'DATE_MISSING', 'warning', 'shipmentDate', 'Shipment ' + (idx + 1) + ' has no shipment date.', null);\n  if (invoiceDate && shipmentDate && ((new Date(invoiceDate).getTime() - new Date(shipmentDate).getTime()) / 86400000 > 30)) {\n    flag(sFlags, 'DATE_OUT_OF_RANGE', 'warning', 'shipmentDate',\n      'Shipment ' + (idx + 1) + ' is dated ' + shipmentDate + ', more than 30 days before invoice date ' + invoiceDate + '.', null);\n  }\n  if (!fromCity) flag(sFlags, 'CITY_MISSING', 'warning', 'fromCity', 'Shipment ' + (idx + 1) + ' (' + (toCity || 'unknown destination') + ') has no origin city; it is not guessed.', null);\n  if (!toCity) flag(sFlags, 'CITY_MISSING', 'warning', 'toCity', 'Shipment ' + (idx + 1) + ' has no destination city.', null);\n  if (pallets === null) flag(sFlags, 'PALLETS_MISSING', 'error', 'pallets', 'Shipment ' + (idx + 1) + ' has no pallet count.', null);\n  if (pallets !== null && pallets <= 0) flag(sFlags, 'ZERO_OR_NEGATIVE', 'error', 'pallets', 'Shipment ' + (idx + 1) + ' has a non-positive pallet count.', null);\n  if (haulingWeightKg !== null && haulingWeightKg <= 0) flag(sFlags, 'ZERO_OR_NEGATIVE', 'error', 'haulingWeightKg', 'Shipment ' + (idx + 1) + ' has a non-positive hauling weight.', null);\n  if (grossWeightKg !== null && grossWeightKg <= 0) flag(sFlags, 'ZERO_OR_NEGATIVE', 'error', 'grossWeightKg', 'Shipment ' + (idx + 1) + ' has a non-positive gross weight.', null);\n  if (priceExVat !== null && priceExVat <= 0) flag(sFlags, 'ZERO_OR_NEGATIVE', 'error', 'priceExVat', 'Shipment ' + (idx + 1) + ' has a non-positive price.', null);\n\n  if (haulingWeightKg === null && grossWeightKg === null) {\n    flag(sFlags, 'WEIGHT_MISSING', 'warning', 'haulingWeightKg', 'Shipment ' + (idx + 1) + ' has no weight, so cost per kg cannot be calculated.', null);\n    if (pallets !== null && pallets > 0 && (String(unit || '').trim().toLowerCase() === 'kg' || (!unit && /\\b1\\s*kg\\b/i.test(String((s.evidence && s.evidence.pallets) || ''))))) {\n      flag(sFlags, 'UNIT_MISMATCH', 'warning', 'unit',\n        'Shipment ' + (idx + 1) + ': pallet line is billed in unit Kg with no weight printed; price is for pallets, not kg.', unit || (s.evidence && s.evidence.pallets) || null);\n    }\n  }\n\n  if (printedTotal === null) {\n    flag(sFlags, 'SHIPMENT_TOTAL_MISSING', 'error', 'printedTotal', 'Shipment ' + (idx + 1) + ': the shipment total is not printed and could not be derived from printed line amounts.', null);\n  } else if (priceExVat === null) {\n    flag(sFlags, 'PRICE_MISSING', 'error', 'priceExVat', 'Shipment ' + (idx + 1) + ' has no usable price.', null);\n  }\n\n  if (vatAssumed) {\n    flag(sFlags, 'VAT_RATE_ASSUMED', 'warning', 'vatRate',\n      'Shipment ' + (idx + 1) + ': no VAT rate is printed; applied default transport VAT rate of ' + Math.round(vatRate * 100) + '%.', null);\n  }\n  if (\n    (priceBasis === 'ambiguous' && (vatRate === null || vatRate > 0)) ||\n    (printedVatRateRaw !== null && vatRate > 0 && printedTotal !== null && priceIncVat !== null && Math.abs(printedTotal - priceIncVat) > 0.05 && (priceBasis !== 'ex_vat' || (s.vatAmount == null && pricePrinted !== null && Math.abs(printedTotal - pricePrinted) <= 0.05)))\n  ) {\n    flag(sFlags, 'VAT_MISMATCH', 'warning', 'priceExVat',\n      'Shipment ' + (idx + 1) + ': VAT rate is printed (' + Math.round(vatRate * 100) + '%) but printed total (' + printedTotal + ') differs from computed inclusive VAT (' + priceIncVat + ').', null);\n  }\n\n  if (!bookedAt) flag(sFlags, 'BOOKED_AT_MISSING', 'warning', 'bookedAt', 'Shipment ' + (idx + 1) + ': no carrier/issuer is printed for Booked at.', null);\n  if (!haulageContractor) flag(sFlags, 'HAULIER_MISSING', 'warning', 'haulageContractor', 'Shipment ' + (idx + 1) + ': no haulage contractor is printed.', null);\n\n  if (pricePerKgExVat !== null && (pricePerKgExVat > maxPricePerKg || pricePerKgExVat < minPricePerKg)) {\n    flag(sFlags, 'ODD_VALUE', 'warning', 'pricePerKgExVat', 'Shipment ' + (idx + 1) + ': price per kg is ' + pricePerKgExVat + ' SEK, outside the expected range (' + minPricePerKg + '-' + maxPricePerKg + ').', null);\n  }\n  if (pricePerPalletExVat !== null && (pricePerPalletExVat > maxPricePerPallet || pricePerPalletExVat < minPricePerPallet)) {\n    flag(sFlags, 'ODD_VALUE', 'warning', 'pricePerPalletExVat', 'Shipment ' + (idx + 1) + ': price per pallet is ' + pricePerPalletExVat + ' SEK, outside the expected range (' + minPricePerPallet + '-' + maxPricePerPallet + ').', null);\n  }\n  if (haulingWeightKg !== null && pallets && pallets > 0) {\n    const weightPerPallet = Math.round((haulingWeightKg / pallets) * 100) / 100;\n    if (weightPerPallet > maxWeightPerPallet || weightPerPallet < minWeightPerPallet) {\n      flag(sFlags, 'ODD_VALUE', 'warning', 'haulingWeightKg', 'Shipment ' + (idx + 1) + ': weight per pallet is ' + weightPerPallet + ' kg, outside the expected range (' + minWeightPerPallet + '-' + maxWeightPerPallet + ').', null);\n    }\n  }\n  if ((rawCompany && /matcentralen/i.test(rawCompany)) || (s.evidence && s.evidence.fromTo && /matcentralen/i.test(s.evidence.fromTo))) {\n    flag(sFlags, 'CUSTOMER_MISMATCH', 'warning', 'company', 'Shipment ' + (idx + 1) + ' references Matcentralen, not Matmissionen. Confirm it belongs to this invoice.', null);\n  }\n\n  return {\n    documentId, shipmentKey, shipmentId, shipmentDate, company, fromCity, toCity, bookedAt, haulageContractor,\n    pallets, grossWeightKg, haulingWeightKg, priceExVat, priceIncVat, vatRate, pricePerPalletExVat, pricePerKgExVat,\n    reference: strOrNull(s.reference), service: strOrNull(s.service), temperature: strOrNull(s.temperature),\n    volumeM3: numOrNull(s.volumeM3), co2Kg: numOrNull(s.co2Kg), confidence: numOrNull(s.confidence) || 0,\n    status: needsReview(sFlags) ? 'needs_review' : 'accepted',\n    flags: sFlags,\n  };\n});\n\nconst dates = shipmentRows.map(s => s.shipmentDate).filter(Boolean).sort();\nconst medianDate = dates.length ? dates[Math.floor(dates.length / 2)] : null;\nif (medianDate) {\n  for (const s of shipmentRows) {\n    if (s.shipmentDate && daysBetween(s.shipmentDate, medianDate) > dateOutlierDays) {\n      flag(s.flags, 'DATE_CLUSTER_OUTLIER', 'warning', 'shipmentDate',\n        'Shipment ' + (s.shipmentId || 'row') + ' is dated ' + s.shipmentDate + ', more than ' + dateOutlierDays + ' days from the other shipments on this invoice.', null);\n      if (s.status === 'accepted') s.status = 'needs_review';\n    }\n  }\n}\n\nif (shipmentRows.length > 0 && printedTotalExVat !== null && shipmentRows.every(s => s.priceExVat !== null)) {\n  const sumExVat = Math.round(shipmentRows.reduce((sum, s) => sum + s.priceExVat, 0) * 100) / 100;\n  if (Math.abs(sumExVat - printedTotalExVat) > 0.05) {\n    flag(docFlags, 'LINE_SUM_MISMATCH', 'error', 'printedTotalExVat',\n      'Sum of shipment ex-VAT prices (' + sumExVat + ') differs from printed invoice total (' + printedTotalExVat + ').', null);\n  }\n}\n\nconst allFlags = docFlags.concat(...shipmentRows.map(s => s.flags.map(f => ({ ...f, shipmentId: s.shipmentId }))));\nconst status = (needsReview(allFlags) || lowConfidence) ? 'needs_review' : 'accepted';\nconst totalPallets = shipmentRows.reduce((sum, s) => sum + (s.pallets || 0), 0);\nconst totalHaulingWeightKg = shipmentRows.reduce((sum, s) => sum + (s.haulingWeightKg || 0), 0);\n\nconst documentRow = {\n  documentId, documentType, sourceFile: meta.sourceFile || null, sourceHash, invoiceKey,\n  batchId: meta.batchId || null, issuer, invoiceNumber, invoiceDate,\n  currency,\n  printedTotalExVat,\n  printedTotalIncVat,\n  shipmentCount: shipmentRows.length, totalPallets, totalHaulingWeightKg,\n  confidence: documentConfidence, status,\n  flags_object: JSON.stringify(allFlags),\n  rawExtraction_object: JSON.stringify({ ...extraction, _pipeline: pipelineAudit }),\n};\n\nreturn [{ json: { documentRow, shipmentRows: shipmentRows.map(s => ({\n  documentId: s.documentId, shipmentKey: s.shipmentKey, shipmentId: s.shipmentId, shipmentDate: s.shipmentDate,\n  company: s.company, fromCity: s.fromCity, toCity: s.toCity, bookedAt: s.bookedAt, haulageContractor: s.haulageContractor,\n  pallets: s.pallets, grossWeightKg: s.grossWeightKg, haulingWeightKg: s.haulingWeightKg, priceExVat: s.priceExVat,\n  priceIncVat: s.priceIncVat, vatRate: s.vatRate, pricePerPalletExVat: s.pricePerPalletExVat, pricePerKgExVat: s.pricePerKgExVat,\n  reference: s.reference, service: s.service, temperature: s.temperature, volumeM3: s.volumeM3, co2Kg: s.co2Kg,\n  confidence: s.confidence, status: s.status, flags_object: JSON.stringify(s.flags),\n})) } }];"
+      }
+    },
+    {
+      "id": "13ef3b61-07a1-43ea-99be-7e85543a2b57",
+      "name": "Route by media type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1120,
+        176
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "image",
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.mimeType || \"\" }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "startsWith"
+                    },
+                    "rightValue": "image/"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "pdf",
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.mimeType || \"\" }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "application/pdf"
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "unsupported"
+        }
+      }
+    },
+    {
+      "id": "d12c5c85-e42b-4547-81a4-bde32f6d3379",
+      "name": "Image size",
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1344,
+        0
+      ],
+      "parameters": {
+        "operation": "information",
+        "dataPropertyName": "data"
+      }
+    },
+    {
+      "id": "7bcab16a-3479-425f-8a6e-ddf76db57f05",
+      "name": "Upscale full",
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1568,
+        0
+      ],
+      "parameters": {
+        "operation": "resize",
+        "dataPropertyName": "data",
+        "width": 200,
+        "height": 200,
+        "resizeOption": "percent",
+        "options": {
+          "destinationKey": "full",
+          "format": "png"
+        }
+      }
+    },
+    {
+      "id": "ac0dba14-8a3d-43e4-8746-f391ae063225",
+      "name": "Crop left columns",
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1792,
+        0
+      ],
+      "parameters": {
+        "operation": "crop",
+        "dataPropertyName": "full",
+        "width": "={{ Math.max(1, Math.round(($(\"Image size\").first().json?.size?.width || 1) * 2 * 0.62)) }}",
+        "height": "={{ Math.max(1, Math.round(($(\"Image size\").first().json?.size?.height || 1) * 2)) }}",
+        "positionX": 0,
+        "positionY": 0,
+        "options": {
+          "destinationKey": "left",
+          "format": "png"
+        }
+      }
+    },
+    {
+      "id": "dd44a338-61b3-4bd8-8fbe-c92547b6b8f8",
+      "name": "Build vision request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2016,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const meta = $('Prompt config').first().json;\nlet imgSize = {};\ntry { imgSize = $('Image size').first().json.size || {}; } catch (e) { imgSize = {}; }\nconst origW = Number(imgSize.width) || 0;\nconst origH = Number(imgSize.height) || 0;\nlet fullBuffer = null;\nlet leftBuffer = null;\nlet origBuffer = null;\ntry { fullBuffer = await this.helpers.getBinaryDataBuffer(0, 'full'); } catch (e) { fullBuffer = null; }\ntry { leftBuffer = await this.helpers.getBinaryDataBuffer(0, 'left'); } catch (e) { leftBuffer = null; }\ntry { origBuffer = await this.helpers.getBinaryDataBuffer(0, 'data'); } catch (e) { origBuffer = null; }\n\nconst useCrops = Boolean(fullBuffer && leftBuffer && (fullBuffer.length + leftBuffer.length) <= 8000000);\nlet contentImages = [];\nlet preSteps = [];\nif (useCrops) {\n  contentImages = [\n    { type: 'image_url', image_url: { url: 'data:image/png;base64,' + fullBuffer.toString('base64') } },\n    { type: 'image_url', image_url: { url: 'data:image/png;base64,' + leftBuffer.toString('base64') } },\n  ];\n  preSteps = [\n    'Image size inspected: ' + (origW || '?') + 'x' + (origH || '?') + ' px (' + (meta.fileSize ? Math.max(1, Math.round(meta.fileSize / 1024)) + ' KB' : 'size n/a') + ')',\n    'Upscale full page 200%: ' + (origW ? (origW * 2) + 'x' + (origH * 2) : '?') + ' px PNG (' + Math.max(1, Math.round(fullBuffer.length / 1024)) + ' KB)',\n    'Crop left columns (62% width): ' + (origW ? Math.round(origW * 2 * 0.62) + 'x' + (origH * 2) : '?') + ' px PNG (' + Math.max(1, Math.round(leftBuffer.length / 1024)) + ' KB)',\n    'Sent 2-image multipart vision payload (full + left crop, temperature=0, json_object, thinking=off)',\n  ];\n} else if (origBuffer) {\n  const safeImgMime = /^image\\/(png|jpeg|jpg|webp|gif)$/i.test(String(meta.mimeType || '')) ? String(meta.mimeType).toLowerCase() : 'image/png';\n  contentImages = [\n    { type: 'image_url', image_url: { url: 'data:' + safeImgMime + ';base64,' + origBuffer.toString('base64') } },\n  ];\n  preSteps = [\n    'Skipped 200% PNG crop fallback (' + (fullBuffer ? 'payload >8 MB guard' : 'editImage unavailable') + ') -> sent original ' + safeImgMime + ' (' + Math.max(1, Math.round(origBuffer.length / 1024)) + ' KB) directly to DeepSeek V4.1 Flash',\n  ];\n} else {\n  return [{ json: { ...meta, parseError: 'Image binary buffer missing before vision call', rawText: '' } }];\n}\n\nconst pipelineTrace = {\n  route: 'image',\n  mimeType: meta.mimeType || 'image/*',\n  fileSizeBytes: meta.fileSize || null,\n  model: 'deepseek-v4.1-flash-1017',\n  provider: 'Academic Cloud Chat Completions',\n  preprocessing: preSteps,\n};\nconst prompt = String(meta.prompt || '') + (useCrops\n  ? '\\n\\nThe two images show the same document: the first is the full page, the second is a zoomed left-column crop. Use the crop to resolve small text.'\n  : '');\nconst body = {\n  model: 'deepseek-v4.1-flash-1017',\n  messages: [{\n    role: 'user',\n    content: [{ type: 'text', text: prompt }, ...contentImages],\n  }],\n  response_format: { type: 'json_object' },\n  temperature: 0,\n  max_tokens: 8192,\n  chat_template_kwargs: { enable_thinking: false },\n};\nreturn [{ json: { ...meta, pipelineTrace, requestBody: body } }];"
+      }
+    },
+    {
+      "id": "dcebd4af-abe8-43ab-b2a0-a113e03774df",
+      "name": "Analyze with DeepSeek",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "onError": "continueRegularOutput",
+      "position": [
+        2240,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://chat-ai.academiccloud.de/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.requestBody }}",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "akKPcz37ngmBYo44",
+          "name": "Academic Cloud"
+        }
+      }
+    },
+    {
+      "id": "c1f26d62-1f80-43b2-b8f2-3cc752ca7f2a",
+      "name": "Parse extraction",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2464,
+        112
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "language": "javaScript",
+        "jsCode": "const meta = $('Prompt config').first().json;\nlet trace = null;\ntry {\n  trace = $('Build vision request').first().json.pipelineTrace || null;\n} catch (e) {\n  trace = null;\n}\nif (!trace) {\n  trace = {\n    route: 'pdf',\n    mimeType: meta.mimeType || 'application/pdf',\n    fileSizeBytes: meta.fileSize || null,\n    model: 'claude-sonnet-5',\n    provider: 'Anthropic document: analyze (Gateway credits)',\n    preprocessing: [\n      'PDF detected (' + (meta.fileSize ? Math.max(1, Math.round(meta.fileSize / 1024)) + ' KB' : 'size n/a') + ')',\n      'Routed native PDF binary stream directly to Anthropic document:analyze (no raster resize/crop)',\n      'Prompt & JSON schema loaded from matmissionen_document_types',\n    ],\n  };\n}\nif ($json.parseError) {\n  return { json: { meta, trace: meta.pipelineTrace || null, extraction: null, parseError: $json.parseError, rawText: '' } };\n}\nif ($json.error) {\n  const errMsg = typeof $json.error === 'string' ? $json.error : ($json.error.message || JSON.stringify($json.error));\n  return { json: { meta, trace, extraction: null, parseError: 'Vision extraction failed: ' + errMsg, rawText: JSON.stringify($json).slice(0, 1000) } };\n}\nconst contentArr = Array.isArray($json.content) ? $json.content : [];\nconst textBlock = contentArr.find(c => c && c.type === 'text' && c.text) || contentArr[0];\nconst raw =\n  ($json.choices && $json.choices[0] && $json.choices[0].message && $json.choices[0].message.content) ||\n  (textBlock && textBlock.text) ||\n  $json.text ||\n  '';\nlet text = String(raw).trim();\ntext = text.replace(/^\\x60{3}(?:json)?\\s*/i, '').replace(/\\x60{3}\\s*$/, '').trim();\nlet extraction = null;\nlet parseError = null;\nif (!text) {\n  parseError = 'The vision model returned an empty message. Raw response: ' + JSON.stringify($json).slice(0, 1000);\n} else {\n  try {\n    extraction = JSON.parse(text);\n  } catch (e1) {\n    const start = text.indexOf('{');\n    const end = text.lastIndexOf('}');\n    if (start !== -1 && end > start) {\n      try { extraction = JSON.parse(text.slice(start, end + 1)); } catch (e2) { parseError = String(e2.message || e2); }\n    } else {\n      parseError = String(e1.message || e1);\n    }\n  }\n  if (!parseError && (extraction === null || typeof extraction !== 'object' || Array.isArray(extraction))) {\n    parseError = 'Vision model returned valid JSON but not a JSON object (' + (Array.isArray(extraction) ? 'array' : typeof extraction) + ').';\n    extraction = null;\n  }\n}\nreturn { json: { meta, trace, extraction, parseError, rawText: text || JSON.stringify($json).slice(0, 1000) } };"
+      }
+    },
+    {
+      "id": "36591f3d-7ad9-4c71-8d22-bb06fefa5dc1",
+      "name": "Analyze PDF",
+      "type": "@n8n/n8n-nodes-langchain.anthropic",
+      "typeVersion": 1,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "onError": "continueRegularOutput",
+      "position": [
+        2240,
+        192
+      ],
+      "parameters": {
+        "resource": "document",
+        "operation": "analyze",
+        "inputType": "binary",
+        "binaryPropertyName": "data",
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "claude-sonnet-5",
+          "cachedResultName": "Claude Sonnet 5"
+        },
+        "text": "={{ $(\"Prompt config\").first().json.prompt }}",
+        "simplify": true,
+        "options": {
+          "maxTokens": 8192
+        }
+      },
+      "credentials": {
+        "anthropicApi": {
+          "id": null,
+          "name": "Gateway credits",
+          "__aiGatewayManaged": true
+        }
+      }
+    },
+    {
+      "id": "dff73453-8c64-4f04-934d-ba5a4eb6e456",
+      "name": "Unsupported media",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2464,
+        368
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const meta = $('Prompt config').first().json;\nconst trace = {\n  route: 'unsupported',\n  mimeType: meta.mimeType || 'unknown',\n  fileSizeBytes: meta.fileSize || null,\n  model: null,\n  provider: null,\n  preprocessing: ['Unsupported MIME type rejected at Route by media type before invoking AI'],\n};\nreturn [{\n  json: {\n    meta,\n    trace,\n    extraction: null,\n    parseError: 'Unsupported file media type: ' + (meta.mimeType || 'unknown'),\n    rawText: '',\n  },\n}];"
+      }
+    },
+    {
+      "id": "84354a29-a3ac-4778-9ce2-a06231815898",
+      "name": "Get existing document",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        2912,
+        112
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "HJDH1Frpj235Z3IH"
+        },
+        "matchType": "anyCondition",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "sourceHash",
+              "condition": "eq",
+              "keyValue": "={{ $json.documentRow.sourceHash }}"
+            },
+            {
+              "keyName": "invoiceKey",
+              "condition": "eq",
+              "keyValue": "={{ $json.documentRow.invoiceKey }}"
+            }
+          ]
+        },
+        "returnAll": true
+      }
+    },
+    {
+      "id": "0b930ab0-30be-48c1-82ad-b2bc98d6ba18",
+      "name": "Check existing",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3136,
+        112
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const doc = $('Validate and build rows').first().json.documentRow;\nconst matches = $input.all().map(i => i.json).filter(r => r && r.id && r.status !== 'failed');\nconst nonDup = matches.filter(r => r.status !== 'duplicate');\nconst dup = (doc.status !== 'failed' && matches.length > 0) ? (nonDup[0] || matches[0]) : null;\nreturn [{ json: { isDuplicate: Boolean(dup), matchedId: dup ? dup.id : null, matchedDocumentId: dup ? dup.documentId : null } }];"
+      }
+    },
+    {
+      "id": "62a9c3a1-113b-49b5-92d6-74de127870c8",
+      "name": "Is duplicate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3360,
+        112
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.isDuplicate ? \"yes\" : \"\" }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "5d687886-e365-48d6-95a9-5a78ac882c90",
+      "name": "Build duplicate row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3584,
+        16
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const doc = $('Validate and build rows').first().json.documentRow;\nconst check = $input.first().json || {};\nconst flags = JSON.parse(doc.flags_object || '[]');\nflags.push({ code: 'DUPLICATE_DOCUMENT', severity: 'error', field: 'document',\n  message: 'Duplicate invoice: this file or invoice number has already been processed. It was not added to the statistics again.',\n  evidence: doc.invoiceNumber || doc.sourceFile || null });\nlet rawObj = {};\ntry { rawObj = JSON.parse(doc.rawExtraction_object || '{}'); } catch (e) { rawObj = {}; }\nrawObj._pipeline = Object.assign({}, rawObj._pipeline || {}, {\n  duplicateMatch: { matchedId: check.matchedId || null, matchedDocumentId: check.matchedDocumentId || null, outcome: 'blocked_duplicate' },\n});\nreturn [{ json: {\n  ...doc,\n  documentId: doc.documentId + '-dup-' + Date.now(),\n  status: 'duplicate',\n  flags_object: JSON.stringify(flags),\n  rawExtraction_object: JSON.stringify(rawObj),\n} }];"
+      }
+    },
+    {
+      "id": "2b8706d3-0830-4c8c-b088-4671f4219b04",
+      "name": "Insert duplicate",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        3808,
+        16
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "HJDH1Frpj235Z3IH"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "documentId": "={{ $json.documentId }}",
+            "documentType": "={{ $json.documentType }}",
+            "sourceFile": "={{ $json.sourceFile }}",
+            "sourceHash": "={{ $json.sourceHash }}",
+            "invoiceKey": "={{ $json.invoiceKey }}",
+            "batchId": "={{ $json.batchId }}",
+            "issuer": "={{ $json.issuer }}",
+            "invoiceNumber": "={{ $json.invoiceNumber }}",
+            "invoiceDate": "={{ $json.invoiceDate ? $json.invoiceDate + \"T12:00:00.000Z\" : null }}",
+            "currency": "={{ $json.currency }}",
+            "printedTotalExVat": "={{ $json.printedTotalExVat }}",
+            "printedTotalIncVat": "={{ $json.printedTotalIncVat }}",
+            "shipmentCount": "={{ $json.shipmentCount }}",
+            "totalPallets": "={{ $json.totalPallets }}",
+            "totalHaulingWeightKg": "={{ $json.totalHaulingWeightKg }}",
+            "confidence": "={{ $json.confidence }}",
+            "status": "={{ $json.status }}",
+            "flags_object": "={{ $json.flags_object }}",
+            "rawExtraction_object": "={{ $json.rawExtraction_object }}"
+          },
+          "schema": [
+            {
+              "id": "documentId",
+              "displayName": "documentId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "documentType",
+              "displayName": "documentType",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "sourceFile",
+              "displayName": "sourceFile",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "sourceHash",
+              "displayName": "sourceHash",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoiceKey",
+              "displayName": "invoiceKey",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "batchId",
+              "displayName": "batchId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "issuer",
+              "displayName": "issuer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoiceNumber",
+              "displayName": "invoiceNumber",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoiceDate",
+              "displayName": "invoiceDate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "date",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "currency",
+              "displayName": "currency",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "printedTotalExVat",
+              "displayName": "printedTotalExVat",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "printedTotalIncVat",
+              "displayName": "printedTotalIncVat",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "shipmentCount",
+              "displayName": "shipmentCount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "totalPallets",
+              "displayName": "totalPallets",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "totalHaulingWeightKg",
+              "displayName": "totalHaulingWeightKg",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "confidence",
+              "displayName": "confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "flags_object",
+              "displayName": "flags_object",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "rawExtraction_object",
+              "displayName": "rawExtraction_object",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "d15ae38f-cd9b-427e-aee5-3322744912de",
+      "name": "Flatten document",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3584,
+        208
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const doc = $('Validate and build rows').first().json.documentRow;\nreturn [{ json: doc }];"
+      }
+    },
+    {
+      "id": "293f4573-c8ce-4f28-835b-f07a545d00c2",
+      "name": "Insert document",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        3808,
+        208
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "HJDH1Frpj235Z3IH"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "documentId": "={{ $json.documentId }}",
+            "documentType": "={{ $json.documentType }}",
+            "sourceFile": "={{ $json.sourceFile }}",
+            "sourceHash": "={{ $json.sourceHash }}",
+            "invoiceKey": "={{ $json.invoiceKey }}",
+            "batchId": "={{ $json.batchId }}",
+            "issuer": "={{ $json.issuer }}",
+            "invoiceNumber": "={{ $json.invoiceNumber }}",
+            "invoiceDate": "={{ $json.invoiceDate ? $json.invoiceDate + \"T12:00:00.000Z\" : null }}",
+            "currency": "={{ $json.currency }}",
+            "printedTotalExVat": "={{ $json.printedTotalExVat }}",
+            "printedTotalIncVat": "={{ $json.printedTotalIncVat }}",
+            "shipmentCount": "={{ $json.shipmentCount }}",
+            "totalPallets": "={{ $json.totalPallets }}",
+            "totalHaulingWeightKg": "={{ $json.totalHaulingWeightKg }}",
+            "confidence": "={{ $json.confidence }}",
+            "status": "={{ $json.status }}",
+            "flags_object": "={{ $json.flags_object }}",
+            "rawExtraction_object": "={{ $json.rawExtraction_object }}"
+          },
+          "schema": [
+            {
+              "id": "documentId",
+              "displayName": "documentId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "documentType",
+              "displayName": "documentType",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "sourceFile",
+              "displayName": "sourceFile",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "sourceHash",
+              "displayName": "sourceHash",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoiceKey",
+              "displayName": "invoiceKey",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "batchId",
+              "displayName": "batchId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "issuer",
+              "displayName": "issuer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoiceNumber",
+              "displayName": "invoiceNumber",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoiceDate",
+              "displayName": "invoiceDate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "date",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "currency",
+              "displayName": "currency",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "printedTotalExVat",
+              "displayName": "printedTotalExVat",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "printedTotalIncVat",
+              "displayName": "printedTotalIncVat",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "shipmentCount",
+              "displayName": "shipmentCount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "totalPallets",
+              "displayName": "totalPallets",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "totalHaulingWeightKg",
+              "displayName": "totalHaulingWeightKg",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "confidence",
+              "displayName": "confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "flags_object",
+              "displayName": "flags_object",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "rawExtraction_object",
+              "displayName": "rawExtraction_object",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "162cb683-4fd8-4de9-860d-9c5c087974b1",
+      "name": "Flatten shipments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4032,
+        208
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const rows = $('Validate and build rows').first().json.shipmentRows || [];\nreturn rows.map(row => ({ json: row }));"
+      }
+    },
+    {
+      "id": "5597be22-7713-4655-8e3d-fced4258ed29",
+      "name": "Insert shipments",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        4256,
+        208
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "RCNYmk0aPPU0gNJj"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "documentId": "={{ $json.documentId }}",
+            "shipmentKey": "={{ $json.shipmentKey }}",
+            "shipmentId": "={{ $json.shipmentId }}",
+            "shipmentDate": "={{ $json.shipmentDate ? $json.shipmentDate + \"T12:00:00.000Z\" : null }}",
+            "company": "={{ $json.company }}",
+            "fromCity": "={{ $json.fromCity }}",
+            "toCity": "={{ $json.toCity }}",
+            "bookedAt": "={{ $json.bookedAt }}",
+            "haulageContractor": "={{ $json.haulageContractor }}",
+            "pallets": "={{ $json.pallets }}",
+            "grossWeightKg": "={{ $json.grossWeightKg }}",
+            "haulingWeightKg": "={{ $json.haulingWeightKg }}",
+            "priceExVat": "={{ $json.priceExVat }}",
+            "priceIncVat": "={{ $json.priceIncVat }}",
+            "vatRate": "={{ $json.vatRate }}",
+            "pricePerPalletExVat": "={{ $json.pricePerPalletExVat }}",
+            "pricePerKgExVat": "={{ $json.pricePerKgExVat }}",
+            "reference": "={{ $json.reference }}",
+            "service": "={{ $json.service }}",
+            "temperature": "={{ $json.temperature }}",
+            "volumeM3": "={{ $json.volumeM3 }}",
+            "co2Kg": "={{ $json.co2Kg }}",
+            "confidence": "={{ $json.confidence }}",
+            "status": "={{ $json.status }}",
+            "flags_object": "={{ $json.flags_object }}"
+          },
+          "schema": [
+            {
+              "id": "documentId",
+              "displayName": "documentId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "shipmentKey",
+              "displayName": "shipmentKey",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "shipmentId",
+              "displayName": "shipmentId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "shipmentDate",
+              "displayName": "shipmentDate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "date",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "company",
+              "displayName": "company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "fromCity",
+              "displayName": "fromCity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "toCity",
+              "displayName": "toCity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "bookedAt",
+              "displayName": "bookedAt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "haulageContractor",
+              "displayName": "haulageContractor",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "pallets",
+              "displayName": "pallets",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "grossWeightKg",
+              "displayName": "grossWeightKg",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "haulingWeightKg",
+              "displayName": "haulingWeightKg",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "priceExVat",
+              "displayName": "priceExVat",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "priceIncVat",
+              "displayName": "priceIncVat",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "vatRate",
+              "displayName": "vatRate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "pricePerPalletExVat",
+              "displayName": "pricePerPalletExVat",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "pricePerKgExVat",
+              "displayName": "pricePerKgExVat",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "reference",
+              "displayName": "reference",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "service",
+              "displayName": "service",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "temperature",
+              "displayName": "temperature",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "volumeM3",
+              "displayName": "volumeM3",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "co2Kg",
+              "displayName": "co2Kg",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "confidence",
+              "displayName": "confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "flags_object",
+              "displayName": "flags_object",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Upload invoice": {
+      "main": [
+        [
+          {
+            "node": "Prepare file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare file": {
+      "main": [
+        [
+          {
+            "node": "Get document type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get document type": {
+      "main": [
+        [
+          {
+            "node": "Prompt config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prompt config": {
+      "main": [
+        [
+          {
+            "node": "Has config error?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has config error?": {
+      "main": [
+        [
+          {
+            "node": "Validate and build rows",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Route by media type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate and build rows": {
+      "main": [
+        [
+          {
+            "node": "Get existing document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by media type": {
+      "main": [
+        [
+          {
+            "node": "Image size",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Analyze PDF",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Unsupported media",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Image size": {
+      "main": [
+        [
+          {
+            "node": "Upscale full",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upscale full": {
+      "main": [
+        [
+          {
+            "node": "Crop left columns",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Crop left columns": {
+      "main": [
+        [
+          {
+            "node": "Build vision request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build vision request": {
+      "main": [
+        [
+          {
+            "node": "Analyze with DeepSeek",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze with DeepSeek": {
+      "main": [
+        [
+          {
+            "node": "Parse extraction",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse extraction": {
+      "main": [
+        [
+          {
+            "node": "Validate and build rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze PDF": {
+      "main": [
+        [
+          {
+            "node": "Parse extraction",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Unsupported media": {
+      "main": [
+        [
+          {
+            "node": "Validate and build rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get existing document": {
+      "main": [
+        [
+          {
+            "node": "Check existing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check existing": {
+      "main": [
+        [
+          {
+            "node": "Is duplicate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is duplicate?": {
+      "main": [
+        [
+          {
+            "node": "Build duplicate row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Flatten document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build duplicate row": {
+      "main": [
+        [
+          {
+            "node": "Insert duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flatten document": {
+      "main": [
+        [
+          {
+            "node": "Insert document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert document": {
+      "main": [
+        [
+          {
+            "node": "Flatten shipments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flatten shipments": {
+      "main": [
+        [
+          {
+            "node": "Insert shipments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodeGroups": [],
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true
+  },
+  "staticData": null,
+  "pinData": null,
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "tags": [],
+  "shared": [
+    {
+      "role": "workflow:owner",
+      "workflowId": "3sstoZjxxcwwhTYR",
+      "projectId": "T620xqWFNre1UVwf",
+      "project": {
+        "id": "T620xqWFNre1UVwf",
+        "name": "Olle Pridiuksson <zanito+n8n@gmail.com>",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "customTelemetryTags": [],
+        "creatorId": "05c0d543-fb27-47b9-9713-400a3cc768de",
+        "createdAt": "2026-12-05T10:39:02.909Z",
+        "updatedAt": "2026-12-05T10:39:33.373Z"
+      },
+      "createdAt": "2026-12-05T12:38:54.752Z",
+      "updatedAt": "2026-12-05T12:38:54.752Z"
+    }
+  ],
+  "activeVersion": {
+    "versionId": "9c6c7d96-5f96-429b-b8e5-0999665ff176",
+    "workflowId": "3sstoZjxxcwwhTYR",
+    "nodes": [
+      {
+        "id": "024b9e55-2690-45b7-8673-72d174a1ea40",
+        "name": "Upload invoice",
+        "webhookId": "391cac98-357a-4b36-a18e-b8a32b38969b",
+        "type": "n8n-nodes-base.formTrigger",
+        "typeVersion": 2.8,
+        "position": [
+          0,
+          32
+        ],
+        "parameters": {
+          "formTitle": "Matmissionen invoice intake",
+          "formDescription": "Upload a transport invoice (PNG, JPG, or PDF). The workflow reads it, checks it, and flags anything it cannot trust.",
+          "formFields": {
+            "values": [
+              {
+                "fieldLabel": "Invoice file",
+                "fieldName": "data",
+                "fieldType": "file",
+                "multipleFiles": false,
+                "acceptFileTypes": "png,jpg,jpeg,pdf",
+                "requiredField": true
+              },
+              {
+                "fieldLabel": "Document type",
+                "fieldName": "documentType",
+                "fieldType": "dropdown",
+                "fieldOptions": {
+                  "values": [
+                    {
+                      "option": "transport_invoice"
+                    },
+                    {
+                      "option": "energy_bill"
+                    }
+                  ]
+                },
+                "defaultValue": "transport_invoice",
+                "requiredField": true
+              }
+            ]
+          },
+          "responseMode": "onReceived",
+          "options": {
+            "path": "matmissionen-intake",
+            "respondWithOptions": {
+              "values": {
+                "respondWith": "text",
+                "formSubmittedText": "Invoice received. Processing it now. Open the Matmissionen Data Tables to see the result and any flags."
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "477a61db-9d4b-4a0b-ae39-b8f1b13378ee",
+        "name": "Prepare file",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          224,
+          32
+        ],
+        "parameters": {
+          "mode": "runOnceForAllItems",
+          "language": "javaScript",
+          "jsCode": "const crypto = require('crypto');\nconst item = $input.first();\nconst binObj = (item && item.binary && typeof item.binary === 'object') ? item.binary : {};\nconst binKey = binObj.data ? 'data' : Object.keys(binObj)[0];\nif (!binKey || !binObj[binKey]) {\n  return [{\n    json: {\n      ...(item && item.json ? item.json : {}),\n      configError: 'MISSING_FILE',\n      sourceFile: 'missing-file',\n      mimeType: 'application/octet-stream',\n      fileSize: 0,\n      sourceHash: 'missing-' + Date.now(),\n      documentTypeHint: (item && item.json && item.json.documentType) || 'transport_invoice',\n      previewDataUrl: null,\n    },\n  }];\n}\nconst bin = binObj[binKey];\nconst buffer = await this.helpers.getBinaryDataBuffer(0, binKey);\nconst sourceHash = crypto.createHash('sha256').update(buffer).digest('hex');\nconst mimeLower = String(bin.mimeType || 'application/octet-stream').split(';')[0].trim().toLowerCase() || 'application/octet-stream';\nconst isPreviewableMime = /^image\\/(png|jpeg|jpg|webp|gif)$/.test(mimeLower) || mimeLower === 'application/pdf';\nconst previewDataUrl = (isPreviewableMime && buffer.length <= 450000)\n  ? ('data:' + mimeLower + ';base64,' + buffer.toString('base64'))\n  : null;\nreturn [{\n  json: {\n    ...(item && item.json ? item.json : {}),\n    sourceFile: bin.fileName || 'unknown',\n    mimeType: mimeLower,\n    fileSize: buffer.length,\n    sourceHash,\n    documentTypeHint: (item && item.json && item.json.documentType) || 'transport_invoice',\n    previewDataUrl,\n  },\n  binary: { data: bin },\n}];"
+        }
+      },
+      {
+        "id": "481272b1-34fb-4c9b-86e0-2629a36b909a",
+        "name": "Get document type",
+        "type": "n8n-nodes-base.dataTable",
+        "typeVersion": 1.1,
+        "alwaysOutputData": true,
+        "position": [
+          448,
+          32
+        ],
+        "parameters": {
+          "resource": "row",
+          "operation": "get",
+          "dataTableId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "2RYCzXgNBlaSoNC8"
+          },
+          "matchType": "allConditions",
+          "filters": {
+            "conditions": [
+              {
+                "keyName": "typeKey",
+                "condition": "eq",
+                "keyValue": "={{ $json.documentTypeHint }}"
+              }
+            ]
+          },
+          "returnAll": false,
+          "limit": 1
+        }
+      },
+      {
+        "id": "7fb96eda-520e-43ea-a642-97d4851dc9c7",
+        "name": "Prompt config",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          672,
+          32
+        ],
+        "parameters": {
+          "mode": "runOnceForAllItems",
+          "language": "javaScript",
+          "jsCode": "const meta = $('Prepare file').first().json;\nconst bin = $('Prepare file').first().binary;\nconst row = $input.first().json;\nif (!row || !row.typeKey || row.enabled === false) {\n  return [{\n    json: {\n      ...meta,\n      configError: 'UNKNOWN_DOCUMENT_TYPE',\n      prompt: '',\n      schemaObject: null,\n      requiredFields: null,\n      validationRules: null,\n      documentType: meta.documentTypeHint || null,\n    },\n    binary: bin,\n  }];\n}\nreturn [{\n  json: {\n    ...meta,\n    configError: meta.configError || '',\n    prompt: String(row.prompt || ''),\n    schemaObject: row.schema_object,\n    requiredFields: row.requiredFields_object,\n    validationRules: row.validationRules_object,\n    documentType: row.typeKey,\n  },\n  binary: bin,\n}];"
+        }
+      },
+      {
+        "id": "bcd7dde9-0342-449c-9f0d-b0bbe2527269",
+        "name": "Has config error?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          896,
+          32
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict"
+            },
+            "conditions": [
+              {
+                "leftValue": "={{ $json.configError || \"\" }}",
+                "operator": {
+                  "type": "string",
+                  "operation": "notEmpty"
+                },
+                "rightValue": ""
+              }
+            ],
+            "combinator": "and"
+          }
+        }
+      },
+      {
+        "id": "42d3dc01-e5ea-46b2-a973-56b341efc213",
+        "name": "Validate and build rows",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          2688,
+          112
+        ],
+        "parameters": {
+          "mode": "runOnceForAllItems",
+          "language": "javaScript",
+          "jsCode": "const input = $input.first().json;\nconst meta = input.meta || input;\nconst extraction = (input.extraction && typeof input.extraction === 'object' && !Array.isArray(input.extraction)) ? input.extraction : {};\nconst parseError = input.parseError || null;\n\nconst strOrNull = (v) => {\n  if (typeof v === 'string') {\n    const t = v.trim();\n    return t || null;\n  }\n  if (typeof v === 'number' && isFinite(v)) return String(v);\n  return null;\n};\nconst num = (v) => {\n  if (typeof v === 'number' && isFinite(v)) return v;\n  if (typeof v === 'string' && v.trim() !== '') {\n    let s = v.replace(/\\b(SEK|KR)\\b/gi, '').replace(/[\\s\\u00A0]/g, '');\n    if (/,\\d{1,2}$/.test(s)) {\n      s = s.replace(/\\./g, '').replace(',', '.');\n    } else {\n      s = s.replace(/,/g, '');\n    }\n    if (!/[0-9]/.test(s)) return null;\n    const n = Number(s);\n    if (isFinite(n)) return n;\n  }\n  return null;\n};\nconst numOrNull = (v) => { const n = num(v); return n === null ? null : n; };\nconst isValidIso = (iso) => {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(iso)) return false;\n  const d = new Date(iso + 'T12:00:00Z');\n  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso;\n};\nconst normDate = (v) => {\n  if (!v) return null;\n  const s = String(v).trim();\n  let iso = null;\n  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) iso = s;\n  else if (/^\\d{6}$/.test(s)) iso = '20' + s.slice(0, 2) + '-' + s.slice(2, 4) + '-' + s.slice(4, 6);\n  else {\n    const dmy = s.match(/^(\\d{1,2})[./-](\\d{1,2})[./-](\\d{4})$/);\n    if (dmy) iso = dmy[3] + '-' + dmy[2].padStart(2, '0') + '-' + dmy[1].padStart(2, '0');\n  }\n  return (iso && isValidIso(iso)) ? iso : null;\n};\nconst normCity = (v) => {\n  const str = strOrNull(v);\n  if (!str) return null;\n  let s = str.split('/')[0].trim();\n  s = s.replace(/^(Matmissionen|Matmission|Matcentralen|Stockholms Stadsmission)\\s+/i, '').trim();\n  s = s.replace(/\\s+(Stadsmissionen|Stadsmission|Matmissionen|Matmission|Matcentralen).*$/i, '').trim();\n  if (/^trollhättans$/i.test(s)) s = 'Trollhättan';\n  if (s && s === s.toUpperCase()) {\n    s = s.split(/([\\s-]+)/).map(p => (/^[A-ZÅÄÖ]+$/.test(p) ? p.charAt(0).toUpperCase() + p.slice(1).toLowerCase() : p)).join('');\n  }\n  return s || null;\n};\nconst fromRef = (ref) => {\n  if (!ref) return null;\n  const m = String(ref).match(/Mm\\s+([^\\s,]+)/i);\n  if (!m) return null;\n  const c = normCity(m[1]);\n  return (c && !/^\\d+$/.test(c)) ? c : null;\n};\nconst cityNoise = new Set(['MATCENTRALEN', 'MATMISSIONEN', 'MATMISSION', 'LOM', 'AB', 'STADSMISSION', 'STADSMISSIONEN', 'STOCKHOLMS', 'SVERIGE', 'SUPPLIER', 'HAULER', 'TRANSPORT', 'LOGISTIK', 'KUND', 'AVSANDARE', 'AVSÄNDARE', 'MOTTAGARE', 'FRAN', 'FRÅN', 'TILL', 'OCH', 'FRAKT', 'PALL']);\nconst cityFromEvidence = (ev) => {\n  if (!ev || !ev.fromTo) return null;\n  const raw = String(ev.fromTo).trim();\n  if (/^frakt\\b/i.test(raw)) return null;\n  const parts = raw.split('/');\n  if (parts.length < 2 || !parts[0].trim() || !parts[1].trim()) return null;\n  const tokens = parts[0].toUpperCase().replace(/[^A-ZÅÄÖ0-9 -]/g, ' ').split(/\\s+/).filter(Boolean);\n  const candidates = tokens.filter(t => !cityNoise.has(t) && t.length >= 4 && !/^\\d+$/.test(t));\n  return candidates.length ? candidates[candidates.length - 1] : null;\n};\nconst titleCity = (c) => c ? c.charAt(0).toUpperCase() + c.slice(1).toLowerCase() : null;\nconst daysBetween = (a, b) => Math.abs((new Date(a).getTime() - new Date(b).getTime()) / 86400000);\nconst flag = (arr, code, severity, field, message, evidence) => {\n  arr.push({ code, severity, field: field || null, message, evidence: evidence || null });\n};\n\nconst REVIEW_CODES = new Set([\n  'VAT_MISMATCH',\n  'UNIT_MISMATCH',\n  'WEIGHT_MISSING',\n  'DATE_CLUSTER_OUTLIER',\n  'LOW_CONFIDENCE',\n  'EXTRACTION_PARSE_FAILED',\n  'INVOICE_NUMBER_MISSING',\n  'SHIPMENT_TOTAL_MISSING',\n  'LINE_SUM_MISMATCH',\n  'ZERO_OR_NEGATIVE',\n  'UNKNOWN_DOCUMENT_TYPE',\n  'CURRENCY_MISMATCH',\n]);\nconst needsReview = (flags) => flags.some(f => f.severity === 'error' || REVIEW_CODES.has(f.code));\n\nlet rules = {};\ntry {\n  rules = typeof meta.validationRules === 'string'\n    ? JSON.parse(meta.validationRules || '{}')\n    : (meta.validationRules || {});\n} catch (e) {\n  rules = {};\n}\nconst defaultVatRate = numOrNull(rules.defaultVatRate) ?? 0.25;\nconst maxPricePerKg = numOrNull(rules.maxPricePerKg) ?? 10;\nconst minPricePerKg = numOrNull(rules.minPricePerKg) ?? 0.1;\nconst maxPricePerPallet = numOrNull(rules.maxPricePerPallet) ?? 5000;\nconst minPricePerPallet = numOrNull(rules.minPricePerPallet) ?? 50;\nconst maxWeightPerPallet = numOrNull(rules.maxWeightPerPallet) ?? 2000;\nconst minWeightPerPallet = numOrNull(rules.minWeightPerPallet) ?? 50;\nconst dateOutlierDays = numOrNull(rules.dateOutlierDays) ?? 90;\nconst confidenceThreshold = numOrNull(rules.confidenceThreshold) ?? 0.7;\n\nconst sourceHash = meta.sourceHash || 'unknown';\nconst documentId = sourceHash.slice(0, 16);\nconst documentType = meta.documentType || extraction.documentType || 'transport_invoice';\nconst isPdfMeta = /pdf/i.test(String(meta.mimeType || '')) || /\\.pdf$/i.test(String(meta.sourceFile || ''));\nconst baseTrace = input.trace || meta.pipelineTrace || {\n  route: meta.configError ? 'config_error' : (isPdfMeta ? 'pdf' : 'image'),\n  mimeType: meta.mimeType || null,\n  fileSizeBytes: meta.fileSize || null,\n  model: meta.configError ? null : (isPdfMeta ? 'claude-sonnet-5' : 'deepseek-v4.1-flash-1017'),\n  provider: meta.configError ? null : (isPdfMeta ? 'Anthropic document: analyze' : 'Academic Cloud DeepSeek Vision'),\n  preprocessing: [],\n};\nconst pipelineAudit = {\n  route: baseTrace.route,\n  mimeType: baseTrace.mimeType,\n  fileSizeBytes: baseTrace.fileSizeBytes,\n  model: baseTrace.model,\n  provider: baseTrace.provider,\n  preprocessing: Array.isArray(baseTrace.preprocessing) ? baseTrace.preprocessing : [],\n  configLoaded: !meta.configError,\n  documentType,\n  processedAt: new Date().toISOString(),\n  previewDataUrl: (typeof meta.previewDataUrl === 'string' && meta.previewDataUrl.startsWith('data:')) ? meta.previewDataUrl : null,\n  checksExecuted: [\n    'json_schema_parse',\n    'printed_evidence_grounding',\n    'swedish_date_normalization',\n    'pallet_sum_excluding_engangspall',\n    'chargeable_weight_vs_gross',\n    'vat_basis_and_math_reconciliation',\n    'date_cluster_outlier_check',\n    'zero_guessing_null_preservation',\n  ],\n};\n\nif (meta.configError === 'UNKNOWN_DOCUMENT_TYPE' || meta.configError === 'MISSING_FILE') {\n  const flags = [];\n  const errCode = meta.configError === 'MISSING_FILE' ? 'EXTRACTION_PARSE_FAILED' : 'UNKNOWN_DOCUMENT_TYPE';\n  const errMsg = meta.configError === 'MISSING_FILE'\n    ? 'No file uploaded: ensure the multipart form uses field name \"field-0\" (or attaches a PNG/JPG/PDF binary).'\n    : ('Unknown or unconfigured document type \"' + (meta.documentType || 'unknown') + '\" for ' + (meta.sourceFile || 'the document') + '.');\n  flag(flags, errCode, 'error', 'documentType', errMsg, meta.documentType || null);\n  return [{ json: {\n    documentRow: {\n      documentId,\n      documentType: meta.documentType || 'unknown',\n      sourceFile: meta.sourceFile || null,\n      sourceHash,\n      invoiceKey: 'unknown|' + sourceHash,\n      batchId: meta.batchId || null,\n      issuer: null,\n      invoiceNumber: null,\n      invoiceDate: null,\n      currency: null,\n      printedTotalExVat: null,\n      printedTotalIncVat: null,\n      shipmentCount: 0,\n      totalPallets: 0,\n      totalHaulingWeightKg: 0,\n      confidence: 0,\n      status: 'failed',\n      flags_object: JSON.stringify(flags),\n      rawExtraction_object: JSON.stringify({ configError: meta.configError, documentType: meta.documentType || null, _pipeline: pipelineAudit }),\n    },\n    shipmentRows: [],\n  } }];\n}\n\nif (parseError) {\n  const flags = [];\n  flag(flags, 'EXTRACTION_PARSE_FAILED', 'error', 'document',\n    'Could not process extraction for ' + (meta.sourceFile || 'the document') + ': ' + parseError,\n    String(input.rawText || parseError || '').slice(0, 500));\n  return [{ json: {\n    documentRow: {\n      documentId,\n      documentType,\n      sourceFile: meta.sourceFile || null,\n      sourceHash,\n      invoiceKey: 'unknown|' + sourceHash,\n      batchId: meta.batchId || null,\n      issuer: null,\n      invoiceNumber: null,\n      invoiceDate: null,\n      currency: null,\n      printedTotalExVat: null,\n      printedTotalIncVat: null,\n      shipmentCount: 0,\n      totalPallets: 0,\n      totalHaulingWeightKg: 0,\n      confidence: 0,\n      status: 'failed',\n      flags_object: JSON.stringify(flags),\n      rawExtraction_object: JSON.stringify({ parseError, rawText: input.rawText || '', _pipeline: pipelineAudit }),\n    },\n    shipmentRows: [],\n  } }];\n}\n\nconst documentConfidence = numOrNull(extraction.documentConfidence);\nconst lowConfidence = documentConfidence !== null && documentConfidence < confidenceThreshold;\n\nif (documentType === 'energy_bill') {\n  const issuer = strOrNull(extraction.issuer || extraction.supplier);\n  const invoiceNumber = strOrNull(extraction.invoiceNumber);\n  const invoiceDate = normDate(extraction.invoiceDate);\n  const currency = extraction.currency ? String(extraction.currency).trim().toUpperCase() : null;\n  const printedTotalExVat = numOrNull(extraction.printedTotalExVat ?? extraction.amountExVat);\n  const printedTotalIncVat = numOrNull(extraction.printedTotalIncVat ?? extraction.amountIncVat);\n  const kwh = numOrNull(extraction.kwh ?? extraction.kWh);\n  const invoiceKey = (issuer || 'unknown') + '|' + (invoiceNumber || sourceHash);\n  const docFlags = [];\n\n  if (!invoiceNumber) flag(docFlags, 'INVOICE_NUMBER_MISSING', 'error', 'invoiceNumber',\n    'The invoice number is missing from ' + (meta.sourceFile || 'the energy bill') + '.', null);\n  if (!invoiceDate) flag(docFlags, 'INVOICE_DATE_MISSING', 'warning', 'invoiceDate',\n    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' has no invoice date printed.', null);\n  if (!issuer) flag(docFlags, 'ISSUER_NOT_FOUND', 'warning', 'issuer',\n    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ': the supplier/issuer is not printed.', null);\n  if (printedTotalExVat === null && printedTotalIncVat === null) flag(docFlags, 'INVOICE_TOTAL_MISSING', 'warning', 'printedTotalExVat',\n    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' has no invoice total printed.', null);\n  if (currency && currency !== 'SEK') flag(docFlags, 'CURRENCY_MISMATCH', 'error', 'currency',\n    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' uses currency ' + currency + ', expected SEK.', currency);\n  if (kwh === null) flag(docFlags, 'KWH_MISSING', 'error', 'kwh',\n    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' has no kWh consumption printed.', null);\n  if (kwh !== null && kwh <= 0) flag(docFlags, 'ZERO_OR_NEGATIVE', 'error', 'kwh',\n    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' has non-positive kWh (' + kwh + ').', null);\n  if (printedTotalExVat !== null && printedTotalExVat <= 0) flag(docFlags, 'ZERO_OR_NEGATIVE', 'error', 'printedTotalExVat',\n    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' has non-positive ex-VAT amount (' + printedTotalExVat + ').', null);\n  if (printedTotalIncVat !== null && printedTotalIncVat <= 0) flag(docFlags, 'ZERO_OR_NEGATIVE', 'error', 'printedTotalIncVat',\n    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' has non-positive inc-VAT amount (' + printedTotalIncVat + ').', null);\n  if (lowConfidence) flag(docFlags, 'LOW_CONFIDENCE', 'warning', 'confidence',\n    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' extraction confidence (' + documentConfidence + ') is below threshold ' + confidenceThreshold + '.', null);\n\n  return [{ json: {\n    documentRow: {\n      documentId,\n      documentType,\n      sourceFile: meta.sourceFile || null,\n      sourceHash,\n      invoiceKey,\n      batchId: meta.batchId || null,\n      issuer,\n      invoiceNumber,\n      invoiceDate,\n      currency,\n      printedTotalExVat,\n      printedTotalIncVat,\n      shipmentCount: 0,\n      totalPallets: 0,\n      totalHaulingWeightKg: 0,\n      confidence: documentConfidence,\n      status: (needsReview(docFlags) || lowConfidence) ? 'needs_review' : 'accepted',\n      flags_object: JSON.stringify(docFlags),\n      rawExtraction_object: JSON.stringify({ ...extraction, _pipeline: pipelineAudit }),\n    },\n    shipmentRows: [],\n  } }];\n}\n\nconst invoiceNumber = strOrNull(extraction.invoiceNumber);\nconst issuer = strOrNull(extraction.issuer);\nconst invoiceDate = normDate(extraction.invoiceDate);\nconst currency = extraction.currency ? String(extraction.currency).trim().toUpperCase() : null;\nconst printedTotalExVat = numOrNull(extraction.printedTotalExVat);\nconst printedTotalIncVat = numOrNull(extraction.printedTotalIncVat);\nconst docVatRate = numOrNull(extraction.vatRate);\nconst invoiceKey = (issuer || 'unknown') + '|' + (invoiceNumber || sourceHash);\n\nconst docFlags = [];\nif (!invoiceNumber) flag(docFlags, 'INVOICE_NUMBER_MISSING', 'error', 'invoiceNumber',\n  'The invoice number is missing from ' + (meta.sourceFile || 'the document') + '.', null);\nif (!invoiceDate) flag(docFlags, 'INVOICE_DATE_MISSING', 'warning', 'invoiceDate',\n  'Invoice ' + (invoiceNumber || meta.sourceFile || '') + ' has no invoice date printed.', null);\nif (!issuer) flag(docFlags, 'ISSUER_NOT_FOUND', 'warning', 'issuer',\n  'Invoice ' + (invoiceNumber || meta.sourceFile || '') + ': the issuer/carrier is not printed, so Booked at cannot be filled.', null);\nif (printedTotalExVat === null && printedTotalIncVat === null) flag(docFlags, 'INVOICE_TOTAL_MISSING', 'warning', 'printedTotalExVat',\n  'Invoice ' + (invoiceNumber || meta.sourceFile || '') + ' has no invoice-level total printed.', null);\nif (currency && currency !== 'SEK') flag(docFlags, 'CURRENCY_MISMATCH', 'error', 'currency',\n  'Invoice ' + (invoiceNumber || meta.sourceFile || '') + ' uses currency ' + currency + ', expected SEK.', currency);\nif (lowConfidence) flag(docFlags, 'LOW_CONFIDENCE', 'warning', 'confidence',\n  'Invoice ' + (invoiceNumber || meta.sourceFile || '') + ' extraction confidence (' + documentConfidence + ') is below threshold ' + confidenceThreshold + '.', null);\n\nconst rawShipments = (Array.isArray(extraction.shipments) ? extraction.shipments : []).filter(s => s && typeof s === 'object' && !Array.isArray(s));\nconst shipmentRows = rawShipments.map((s, idx) => {\n  const sFlags = [];\n  const shipmentId = strOrNull(s.shipmentId);\n  const shipmentDate = normDate(s.shipmentDate);\n  const rawCompany = strOrNull(s.company);\n  const company = (rawCompany && /matmission|stadsmission|matcentralen/i.test(rawCompany)) ? null : rawCompany;\n  let fromCity = normCity(s.fromCity) || fromRef(s.reference);\n  const toCity = normCity(s.toCity);\n  if (\n    s.fromCitySource === 'explicit' &&\n    fromCity &&\n    toCity &&\n    fromCity.toLowerCase() === toCity.toLowerCase() &&\n    s.evidence &&\n    s.evidence.fromTo &&\n    /^frakt\\b/i.test(String(s.evidence.fromTo).trim()) &&\n    !fromRef(s.reference)\n  ) {\n    fromCity = null;\n  }\n  const evidenceCity = cityFromEvidence(s.evidence);\n  if (\n    evidenceCity &&\n    fromCity &&\n    String(normCity(fromCity)).toUpperCase() !== evidenceCity &&\n    evidenceCity !== String(toCity || '').toUpperCase() &&\n    (!rawCompany || evidenceCity !== rawCompany.toUpperCase())\n  ) {\n    const candidate = titleCity(evidenceCity);\n    flag(sFlags, 'FROM_CITY_CORRECTED_FROM_EVIDENCE', 'warning', 'fromCity',\n      'Shipment ' + (idx + 1) + ': extracted origin \"' + fromCity + '\" contradicts the printed evidence \"' + s.evidence.fromTo + '\"; using \"' + candidate + '\".', s.evidence.fromTo);\n    fromCity = candidate;\n  }\n  const bookedAt = strOrNull(s.bookedAt) || issuer || null;\n  const haulageContractor = strOrNull(s.haulageContractor);\n  const pallets = numOrNull(s.pallets);\n  const unit = s.unit ? String(s.unit).trim() : null;\n  const grossWeightKg = numOrNull(s.grossWeightKg);\n  const haulingWeightKg = numOrNull(s.haulingWeightKg);\n  const printedTotal = numOrNull(s.printedTotal);\n  const pricePrinted = numOrNull(s.pricePrinted);\n  const priceBasis = s.priceBasis || 'unknown';\n\n  const printedVatRateRaw = numOrNull(s.vatRate) ?? docVatRate;\n  let vatRate = printedVatRateRaw;\n  let vatAssumed = false;\n  if (vatRate !== null && vatRate > 1) vatRate = vatRate / 100;\n  if (vatRate === null) {\n    vatRate = defaultVatRate;\n    vatAssumed = true;\n  }\n\n  let priceExVat = numOrNull(s.priceExVat);\n  if (priceExVat === null && priceBasis === 'inc_vat') {\n    const incSource = numOrNull(s.priceIncVat) ?? printedTotal;\n    if (incSource !== null) priceExVat = Math.round((incSource / (1 + vatRate)) * 100) / 100;\n  }\n  if (priceExVat === null && printedTotal !== null) {\n    priceExVat = printedTotal;\n  }\n\n  const priceIncVat = priceExVat !== null ? Math.round(priceExVat * (1 + vatRate) * 100) / 100 : null;\n  const pricePerPalletExVat = (priceExVat !== null && pallets && pallets > 0) ? Math.round((priceExVat / pallets) * 100) / 100 : null;\n  const pricePerKgExVat = (priceExVat !== null && haulingWeightKg && haulingWeightKg > 0) ? Math.round((priceExVat / haulingWeightKg) * 10000) / 10000 : null;\n  const shipmentKey = invoiceKey + '|' + (shipmentId || [shipmentDate, fromCity, toCity, pallets, haulingWeightKg, printedTotal].join('|'));\n\n  if (!shipmentDate) flag(sFlags, 'DATE_MISSING', 'warning', 'shipmentDate', 'Shipment ' + (idx + 1) + ' has no shipment date.', null);\n  if (invoiceDate && shipmentDate && ((new Date(invoiceDate).getTime() - new Date(shipmentDate).getTime()) / 86400000 > 30)) {\n    flag(sFlags, 'DATE_OUT_OF_RANGE', 'warning', 'shipmentDate',\n      'Shipment ' + (idx + 1) + ' is dated ' + shipmentDate + ', more than 30 days before invoice date ' + invoiceDate + '.', null);\n  }\n  if (!fromCity) flag(sFlags, 'CITY_MISSING', 'warning', 'fromCity', 'Shipment ' + (idx + 1) + ' (' + (toCity || 'unknown destination') + ') has no origin city; it is not guessed.', null);\n  if (!toCity) flag(sFlags, 'CITY_MISSING', 'warning', 'toCity', 'Shipment ' + (idx + 1) + ' has no destination city.', null);\n  if (pallets === null) flag(sFlags, 'PALLETS_MISSING', 'error', 'pallets', 'Shipment ' + (idx + 1) + ' has no pallet count.', null);\n  if (pallets !== null && pallets <= 0) flag(sFlags, 'ZERO_OR_NEGATIVE', 'error', 'pallets', 'Shipment ' + (idx + 1) + ' has a non-positive pallet count.', null);\n  if (haulingWeightKg !== null && haulingWeightKg <= 0) flag(sFlags, 'ZERO_OR_NEGATIVE', 'error', 'haulingWeightKg', 'Shipment ' + (idx + 1) + ' has a non-positive hauling weight.', null);\n  if (grossWeightKg !== null && grossWeightKg <= 0) flag(sFlags, 'ZERO_OR_NEGATIVE', 'error', 'grossWeightKg', 'Shipment ' + (idx + 1) + ' has a non-positive gross weight.', null);\n  if (priceExVat !== null && priceExVat <= 0) flag(sFlags, 'ZERO_OR_NEGATIVE', 'error', 'priceExVat', 'Shipment ' + (idx + 1) + ' has a non-positive price.', null);\n\n  if (haulingWeightKg === null && grossWeightKg === null) {\n    flag(sFlags, 'WEIGHT_MISSING', 'warning', 'haulingWeightKg', 'Shipment ' + (idx + 1) + ' has no weight, so cost per kg cannot be calculated.', null);\n    if (pallets !== null && pallets > 0 && (String(unit || '').trim().toLowerCase() === 'kg' || (!unit && /\\b1\\s*kg\\b/i.test(String((s.evidence && s.evidence.pallets) || ''))))) {\n      flag(sFlags, 'UNIT_MISMATCH', 'warning', 'unit',\n        'Shipment ' + (idx + 1) + ': pallet line is billed in unit Kg with no weight printed; price is for pallets, not kg.', unit || (s.evidence && s.evidence.pallets) || null);\n    }\n  }\n\n  if (printedTotal === null) {\n    flag(sFlags, 'SHIPMENT_TOTAL_MISSING', 'error', 'printedTotal', 'Shipment ' + (idx + 1) + ': the shipment total is not printed and could not be derived from printed line amounts.', null);\n  } else if (priceExVat === null) {\n    flag(sFlags, 'PRICE_MISSING', 'error', 'priceExVat', 'Shipment ' + (idx + 1) + ' has no usable price.', null);\n  }\n\n  if (vatAssumed) {\n    flag(sFlags, 'VAT_RATE_ASSUMED', 'warning', 'vatRate',\n      'Shipment ' + (idx + 1) + ': no VAT rate is printed; applied default transport VAT rate of ' + Math.round(vatRate * 100) + '%.', null);\n  }\n  if (\n    (priceBasis === 'ambiguous' && (vatRate === null || vatRate > 0)) ||\n    (printedVatRateRaw !== null && vatRate > 0 && printedTotal !== null && priceIncVat !== null && Math.abs(printedTotal - priceIncVat) > 0.05 && (priceBasis !== 'ex_vat' || (s.vatAmount == null && pricePrinted !== null && Math.abs(printedTotal - pricePrinted) <= 0.05)))\n  ) {\n    flag(sFlags, 'VAT_MISMATCH', 'warning', 'priceExVat',\n      'Shipment ' + (idx + 1) + ': VAT rate is printed (' + Math.round(vatRate * 100) + '%) but printed total (' + printedTotal + ') differs from computed inclusive VAT (' + priceIncVat + ').', null);\n  }\n\n  if (!bookedAt) flag(sFlags, 'BOOKED_AT_MISSING', 'warning', 'bookedAt', 'Shipment ' + (idx + 1) + ': no carrier/issuer is printed for Booked at.', null);\n  if (!haulageContractor) flag(sFlags, 'HAULIER_MISSING', 'warning', 'haulageContractor', 'Shipment ' + (idx + 1) + ': no haulage contractor is printed.', null);\n\n  if (pricePerKgExVat !== null && (pricePerKgExVat > maxPricePerKg || pricePerKgExVat < minPricePerKg)) {\n    flag(sFlags, 'ODD_VALUE', 'warning', 'pricePerKgExVat', 'Shipment ' + (idx + 1) + ': price per kg is ' + pricePerKgExVat + ' SEK, outside the expected range (' + minPricePerKg + '-' + maxPricePerKg + ').', null);\n  }\n  if (pricePerPalletExVat !== null && (pricePerPalletExVat > maxPricePerPallet || pricePerPalletExVat < minPricePerPallet)) {\n    flag(sFlags, 'ODD_VALUE', 'warning', 'pricePerPalletExVat', 'Shipment ' + (idx + 1) + ': price per pallet is ' + pricePerPalletExVat + ' SEK, outside the expected range (' + minPricePerPallet + '-' + maxPricePerPallet + ').', null);\n  }\n  if (haulingWeightKg !== null && pallets && pallets > 0) {\n    const weightPerPallet = Math.round((haulingWeightKg / pallets) * 100) / 100;\n    if (weightPerPallet > maxWeightPerPallet || weightPerPallet < minWeightPerPallet) {\n      flag(sFlags, 'ODD_VALUE', 'warning', 'haulingWeightKg', 'Shipment ' + (idx + 1) + ': weight per pallet is ' + weightPerPallet + ' kg, outside the expected range (' + minWeightPerPallet + '-' + maxWeightPerPallet + ').', null);\n    }\n  }\n  if ((rawCompany && /matcentralen/i.test(rawCompany)) || (s.evidence && s.evidence.fromTo && /matcentralen/i.test(s.evidence.fromTo))) {\n    flag(sFlags, 'CUSTOMER_MISMATCH', 'warning', 'company', 'Shipment ' + (idx + 1) + ' references Matcentralen, not Matmissionen. Confirm it belongs to this invoice.', null);\n  }\n\n  return {\n    documentId, shipmentKey, shipmentId, shipmentDate, company, fromCity, toCity, bookedAt, haulageContractor,\n    pallets, grossWeightKg, haulingWeightKg, priceExVat, priceIncVat, vatRate, pricePerPalletExVat, pricePerKgExVat,\n    reference: strOrNull(s.reference), service: strOrNull(s.service), temperature: strOrNull(s.temperature),\n    volumeM3: numOrNull(s.volumeM3), co2Kg: numOrNull(s.co2Kg), confidence: numOrNull(s.confidence) || 0,\n    status: needsReview(sFlags) ? 'needs_review' : 'accepted',\n    flags: sFlags,\n  };\n});\n\nconst dates = shipmentRows.map(s => s.shipmentDate).filter(Boolean).sort();\nconst medianDate = dates.length ? dates[Math.floor(dates.length / 2)] : null;\nif (medianDate) {\n  for (const s of shipmentRows) {\n    if (s.shipmentDate && daysBetween(s.shipmentDate, medianDate) > dateOutlierDays) {\n      flag(s.flags, 'DATE_CLUSTER_OUTLIER', 'warning', 'shipmentDate',\n        'Shipment ' + (s.shipmentId || 'row') + ' is dated ' + s.shipmentDate + ', more than ' + dateOutlierDays + ' days from the other shipments on this invoice.', null);\n      if (s.status === 'accepted') s.status = 'needs_review';\n    }\n  }\n}\n\nif (shipmentRows.length > 0 && printedTotalExVat !== null && shipmentRows.every(s => s.priceExVat !== null)) {\n  const sumExVat = Math.round(shipmentRows.reduce((sum, s) => sum + s.priceExVat, 0) * 100) / 100;\n  if (Math.abs(sumExVat - printedTotalExVat) > 0.05) {\n    flag(docFlags, 'LINE_SUM_MISMATCH', 'error', 'printedTotalExVat',\n      'Sum of shipment ex-VAT prices (' + sumExVat + ') differs from printed invoice total (' + printedTotalExVat + ').', null);\n  }\n}\n\nconst allFlags = docFlags.concat(...shipmentRows.map(s => s.flags.map(f => ({ ...f, shipmentId: s.shipmentId }))));\nconst status = (needsReview(allFlags) || lowConfidence) ? 'needs_review' : 'accepted';\nconst totalPallets = shipmentRows.reduce((sum, s) => sum + (s.pallets || 0), 0);\nconst totalHaulingWeightKg = shipmentRows.reduce((sum, s) => sum + (s.haulingWeightKg || 0), 0);\n\nconst documentRow = {\n  documentId, documentType, sourceFile: meta.sourceFile || null, sourceHash, invoiceKey,\n  batchId: meta.batchId || null, issuer, invoiceNumber, invoiceDate,\n  currency,\n  printedTotalExVat,\n  printedTotalIncVat,\n  shipmentCount: shipmentRows.length, totalPallets, totalHaulingWeightKg,\n  confidence: documentConfidence, status,\n  flags_object: JSON.stringify(allFlags),\n  rawExtraction_object: JSON.stringify({ ...extraction, _pipeline: pipelineAudit }),\n};\n\nreturn [{ json: { documentRow, shipmentRows: shipmentRows.map(s => ({\n  documentId: s.documentId, shipmentKey: s.shipmentKey, shipmentId: s.shipmentId, shipmentDate: s.shipmentDate,\n  company: s.company, fromCity: s.fromCity, toCity: s.toCity, bookedAt: s.bookedAt, haulageContractor: s.haulageContractor,\n  pallets: s.pallets, grossWeightKg: s.grossWeightKg, haulingWeightKg: s.haulingWeightKg, priceExVat: s.priceExVat,\n  priceIncVat: s.priceIncVat, vatRate: s.vatRate, pricePerPalletExVat: s.pricePerPalletExVat, pricePerKgExVat: s.pricePerKgExVat,\n  reference: s.reference, service: s.service, temperature: s.temperature, volumeM3: s.volumeM3, co2Kg: s.co2Kg,\n  confidence: s.confidence, status: s.status, flags_object: JSON.stringify(s.flags),\n})) } }];"
+        }
+      },
+      {
+        "id": "13ef3b61-07a1-43ea-99be-7e85543a2b57",
+        "name": "Route by media type",
+        "type": "n8n-nodes-base.switch",
+        "typeVersion": 3.2,
+        "position": [
+          1120,
+          176
+        ],
+        "parameters": {
+          "mode": "rules",
+          "rules": {
+            "values": [
+              {
+                "renameOutput": true,
+                "outputKey": "image",
+                "conditions": {
+                  "options": {
+                    "caseSensitive": false,
+                    "leftValue": "",
+                    "typeValidation": "strict"
+                  },
+                  "conditions": [
+                    {
+                      "leftValue": "={{ $json.mimeType || \"\" }}",
+                      "operator": {
+                        "type": "string",
+                        "operation": "startsWith"
+                      },
+                      "rightValue": "image/"
+                    }
+                  ],
+                  "combinator": "and"
+                }
+              },
+              {
+                "renameOutput": true,
+                "outputKey": "pdf",
+                "conditions": {
+                  "options": {
+                    "caseSensitive": false,
+                    "leftValue": "",
+                    "typeValidation": "strict"
+                  },
+                  "conditions": [
+                    {
+                      "leftValue": "={{ $json.mimeType || \"\" }}",
+                      "operator": {
+                        "type": "string",
+                        "operation": "equals"
+                      },
+                      "rightValue": "application/pdf"
+                    }
+                  ],
+                  "combinator": "and"
+                }
+              }
+            ]
+          },
+          "options": {
+            "fallbackOutput": "extra",
+            "renameFallbackOutput": "unsupported"
+          }
+        }
+      },
+      {
+        "id": "d12c5c85-e42b-4547-81a4-bde32f6d3379",
+        "name": "Image size",
+        "type": "n8n-nodes-base.editImage",
+        "typeVersion": 2,
+        "onError": "continueRegularOutput",
+        "position": [
+          1344,
+          0
+        ],
+        "parameters": {
+          "operation": "information",
+          "dataPropertyName": "data"
+        }
+      },
+      {
+        "id": "7bcab16a-3479-425f-8a6e-ddf76db57f05",
+        "name": "Upscale full",
+        "type": "n8n-nodes-base.editImage",
+        "typeVersion": 2,
+        "onError": "continueRegularOutput",
+        "position": [
+          1568,
+          0
+        ],
+        "parameters": {
+          "operation": "resize",
+          "dataPropertyName": "data",
+          "width": 200,
+          "height": 200,
+          "resizeOption": "percent",
+          "options": {
+            "destinationKey": "full",
+            "format": "png"
+          }
+        }
+      },
+      {
+        "id": "ac0dba14-8a3d-43e4-8746-f391ae063225",
+        "name": "Crop left columns",
+        "type": "n8n-nodes-base.editImage",
+        "typeVersion": 2,
+        "onError": "continueRegularOutput",
+        "position": [
+          1792,
+          0
+        ],
+        "parameters": {
+          "operation": "crop",
+          "dataPropertyName": "full",
+          "width": "={{ Math.max(1, Math.round(($(\"Image size\").first().json?.size?.width || 1) * 2 * 0.62)) }}",
+          "height": "={{ Math.max(1, Math.round(($(\"Image size\").first().json?.size?.height || 1) * 2)) }}",
+          "positionX": 0,
+          "positionY": 0,
+          "options": {
+            "destinationKey": "left",
+            "format": "png"
+          }
+        }
+      },
+      {
+        "id": "dd44a338-61b3-4bd8-8fbe-c92547b6b8f8",
+        "name": "Build vision request",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          2016,
+          0
+        ],
+        "parameters": {
+          "mode": "runOnceForAllItems",
+          "language": "javaScript",
+          "jsCode": "const meta = $('Prompt config').first().json;\nlet imgSize = {};\ntry { imgSize = $('Image size').first().json.size || {}; } catch (e) { imgSize = {}; }\nconst origW = Number(imgSize.width) || 0;\nconst origH = Number(imgSize.height) || 0;\nlet fullBuffer = null;\nlet leftBuffer = null;\nlet origBuffer = null;\ntry { fullBuffer = await this.helpers.getBinaryDataBuffer(0, 'full'); } catch (e) { fullBuffer = null; }\ntry { leftBuffer = await this.helpers.getBinaryDataBuffer(0, 'left'); } catch (e) { leftBuffer = null; }\ntry { origBuffer = await this.helpers.getBinaryDataBuffer(0, 'data'); } catch (e) { origBuffer = null; }\n\nconst useCrops = Boolean(fullBuffer && leftBuffer && (fullBuffer.length + leftBuffer.length) <= 8000000);\nlet contentImages = [];\nlet preSteps = [];\nif (useCrops) {\n  contentImages = [\n    { type: 'image_url', image_url: { url: 'data:image/png;base64,' + fullBuffer.toString('base64') } },\n    { type: 'image_url', image_url: { url: 'data:image/png;base64,' + leftBuffer.toString('base64') } },\n  ];\n  preSteps = [\n    'Image size inspected: ' + (origW || '?') + 'x' + (origH || '?') + ' px (' + (meta.fileSize ? Math.max(1, Math.round(meta.fileSize / 1024)) + ' KB' : 'size n/a') + ')',\n    'Upscale full page 200%: ' + (origW ? (origW * 2) + 'x' + (origH * 2) : '?') + ' px PNG (' + Math.max(1, Math.round(fullBuffer.length / 1024)) + ' KB)',\n    'Crop left columns (62% width): ' + (origW ? Math.round(origW * 2 * 0.62) + 'x' + (origH * 2) : '?') + ' px PNG (' + Math.max(1, Math.round(leftBuffer.length / 1024)) + ' KB)',\n    'Sent 2-image multipart vision payload (full + left crop, temperature=0, json_object, thinking=off)',\n  ];\n} else if (origBuffer) {\n  const safeImgMime = /^image\\/(png|jpeg|jpg|webp|gif)$/i.test(String(meta.mimeType || '')) ? String(meta.mimeType).toLowerCase() : 'image/png';\n  contentImages = [\n    { type: 'image_url', image_url: { url: 'data:' + safeImgMime + ';base64,' + origBuffer.toString('base64') } },\n  ];\n  preSteps = [\n    'Skipped 200% PNG crop fallback (' + (fullBuffer ? 'payload >8 MB guard' : 'editImage unavailable') + ') -> sent original ' + safeImgMime + ' (' + Math.max(1, Math.round(origBuffer.length / 1024)) + ' KB) directly to DeepSeek V4.1 Flash',\n  ];\n} else {\n  return [{ json: { ...meta, parseError: 'Image binary buffer missing before vision call', rawText: '' } }];\n}\n\nconst pipelineTrace = {\n  route: 'image',\n  mimeType: meta.mimeType || 'image/*',\n  fileSizeBytes: meta.fileSize || null,\n  model: 'deepseek-v4.1-flash-1017',\n  provider: 'Academic Cloud Chat Completions',\n  preprocessing: preSteps,\n};\nconst prompt = String(meta.prompt || '') + (useCrops\n  ? '\\n\\nThe two images show the same document: the first is the full page, the second is a zoomed left-column crop. Use the crop to resolve small text.'\n  : '');\nconst body = {\n  model: 'deepseek-v4.1-flash-1017',\n  messages: [{\n    role: 'user',\n    content: [{ type: 'text', text: prompt }, ...contentImages],\n  }],\n  response_format: { type: 'json_object' },\n  temperature: 0,\n  max_tokens: 8192,\n  chat_template_kwargs: { enable_thinking: false },\n};\nreturn [{ json: { ...meta, pipelineTrace, requestBody: body } }];"
+        }
+      },
+      {
+        "id": "dcebd4af-abe8-43ab-b2a0-a113e03774df",
+        "name": "Analyze with DeepSeek",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "retryOnFail": true,
+        "maxTries": 2,
+        "onError": "continueRegularOutput",
+        "position": [
+          2240,
+          0
+        ],
+        "parameters": {
+          "method": "POST",
+          "url": "https://chat-ai.academiccloud.de/v1/chat/completions",
+          "authentication": "genericCredentialType",
+          "genericAuthType": "httpBearerAuth",
+          "sendHeaders": true,
+          "specifyHeaders": "keypair",
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "sendBody": true,
+          "contentType": "json",
+          "specifyBody": "json",
+          "jsonBody": "={{ $json.requestBody }}",
+          "options": {
+            "timeout": 120000,
+            "response": {
+              "response": {
+                "responseFormat": "json"
+              }
+            }
+          }
+        },
+        "credentials": {
+          "httpBearerAuth": {
+            "id": "akKPcz37ngmBYo44",
+            "name": "Academic Cloud"
+          }
+        }
+      },
+      {
+        "id": "c1f26d62-1f80-43b2-b8f2-3cc752ca7f2a",
+        "name": "Parse extraction",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          2464,
+          112
+        ],
+        "parameters": {
+          "mode": "runOnceForEachItem",
+          "language": "javaScript",
+          "jsCode": "const meta = $('Prompt config').first().json;\nlet trace = null;\ntry {\n  trace = $('Build vision request').first().json.pipelineTrace || null;\n} catch (e) {\n  trace = null;\n}\nif (!trace) {\n  trace = {\n    route: 'pdf',\n    mimeType: meta.mimeType || 'application/pdf',\n    fileSizeBytes: meta.fileSize || null,\n    model: 'claude-sonnet-5',\n    provider: 'Anthropic document: analyze (Gateway credits)',\n    preprocessing: [\n      'PDF detected (' + (meta.fileSize ? Math.max(1, Math.round(meta.fileSize / 1024)) + ' KB' : 'size n/a') + ')',\n      'Routed native PDF binary stream directly to Anthropic document:analyze (no raster resize/crop)',\n      'Prompt & JSON schema loaded from matmissionen_document_types',\n    ],\n  };\n}\nif ($json.parseError) {\n  return { json: { meta, trace: meta.pipelineTrace || null, extraction: null, parseError: $json.parseError, rawText: '' } };\n}\nif ($json.error) {\n  const errMsg = typeof $json.error === 'string' ? $json.error : ($json.error.message || JSON.stringify($json.error));\n  return { json: { meta, trace, extraction: null, parseError: 'Vision extraction failed: ' + errMsg, rawText: JSON.stringify($json).slice(0, 1000) } };\n}\nconst contentArr = Array.isArray($json.content) ? $json.content : [];\nconst textBlock = contentArr.find(c => c && c.type === 'text' && c.text) || contentArr[0];\nconst raw =\n  ($json.choices && $json.choices[0] && $json.choices[0].message && $json.choices[0].message.content) ||\n  (textBlock && textBlock.text) ||\n  $json.text ||\n  '';\nlet text = String(raw).trim();\ntext = text.replace(/^\\x60{3}(?:json)?\\s*/i, '').replace(/\\x60{3}\\s*$/, '').trim();\nlet extraction = null;\nlet parseError = null;\nif (!text) {\n  parseError = 'The vision model returned an empty message. Raw response: ' + JSON.stringify($json).slice(0, 1000);\n} else {\n  try {\n    extraction = JSON.parse(text);\n  } catch (e1) {\n    const start = text.indexOf('{');\n    const end = text.lastIndexOf('}');\n    if (start !== -1 && end > start) {\n      try { extraction = JSON.parse(text.slice(start, end + 1)); } catch (e2) { parseError = String(e2.message || e2); }\n    } else {\n      parseError = String(e1.message || e1);\n    }\n  }\n  if (!parseError && (extraction === null || typeof extraction !== 'object' || Array.isArray(extraction))) {\n    parseError = 'Vision model returned valid JSON but not a JSON object (' + (Array.isArray(extraction) ? 'array' : typeof extraction) + ').';\n    extraction = null;\n  }\n}\nreturn { json: { meta, trace, extraction, parseError, rawText: text || JSON.stringify($json).slice(0, 1000) } };"
+        }
+      },
+      {
+        "id": "36591f3d-7ad9-4c71-8d22-bb06fefa5dc1",
+        "name": "Analyze PDF",
+        "type": "@n8n/n8n-nodes-langchain.anthropic",
+        "typeVersion": 1,
+        "retryOnFail": true,
+        "maxTries": 2,
+        "onError": "continueRegularOutput",
+        "position": [
+          2240,
+          192
+        ],
+        "parameters": {
+          "resource": "document",
+          "operation": "analyze",
+          "inputType": "binary",
+          "binaryPropertyName": "data",
+          "modelId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "claude-sonnet-5",
+            "cachedResultName": "Claude Sonnet 5"
+          },
+          "text": "={{ $(\"Prompt config\").first().json.prompt }}",
+          "simplify": true,
+          "options": {
+            "maxTokens": 8192
+          }
+        },
+        "credentials": {
+          "anthropicApi": {
+            "id": null,
+            "name": "Gateway credits",
+            "__aiGatewayManaged": true
+          }
+        }
+      },
+      {
+        "id": "dff73453-8c64-4f04-934d-ba5a4eb6e456",
+        "name": "Unsupported media",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          2464,
+          368
+        ],
+        "parameters": {
+          "mode": "runOnceForAllItems",
+          "language": "javaScript",
+          "jsCode": "const meta = $('Prompt config').first().json;\nconst trace = {\n  route: 'unsupported',\n  mimeType: meta.mimeType || 'unknown',\n  fileSizeBytes: meta.fileSize || null,\n  model: null,\n  provider: null,\n  preprocessing: ['Unsupported MIME type rejected at Route by media type before invoking AI'],\n};\nreturn [{\n  json: {\n    meta,\n    trace,\n    extraction: null,\n    parseError: 'Unsupported file media type: ' + (meta.mimeType || 'unknown'),\n    rawText: '',\n  },\n}];"
+        }
+      },
+      {
+        "id": "84354a29-a3ac-4778-9ce2-a06231815898",
+        "name": "Get existing document",
+        "type": "n8n-nodes-base.dataTable",
+        "typeVersion": 1.1,
+        "alwaysOutputData": true,
+        "position": [
+          2912,
+          112
+        ],
+        "parameters": {
+          "resource": "row",
+          "operation": "get",
+          "dataTableId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "HJDH1Frpj235Z3IH"
+          },
+          "matchType": "anyCondition",
+          "filters": {
+            "conditions": [
+              {
+                "keyName": "sourceHash",
+                "condition": "eq",
+                "keyValue": "={{ $json.documentRow.sourceHash }}"
+              },
+              {
+                "keyName": "invoiceKey",
+                "condition": "eq",
+                "keyValue": "={{ $json.documentRow.invoiceKey }}"
+              }
+            ]
+          },
+          "returnAll": true
+        }
+      },
+      {
+        "id": "0b930ab0-30be-48c1-82ad-b2bc98d6ba18",
+        "name": "Check existing",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          3136,
+          112
+        ],
+        "parameters": {
+          "mode": "runOnceForAllItems",
+          "language": "javaScript",
+          "jsCode": "const doc = $('Validate and build rows').first().json.documentRow;\nconst matches = $input.all().map(i => i.json).filter(r => r && r.id && r.status !== 'failed');\nconst nonDup = matches.filter(r => r.status !== 'duplicate');\nconst dup = (doc.status !== 'failed' && matches.length > 0) ? (nonDup[0] || matches[0]) : null;\nreturn [{ json: { isDuplicate: Boolean(dup), matchedId: dup ? dup.id : null, matchedDocumentId: dup ? dup.documentId : null } }];"
+        }
+      },
+      {
+        "id": "62a9c3a1-113b-49b5-92d6-74de127870c8",
+        "name": "Is duplicate?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          3360,
+          112
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict"
+            },
+            "conditions": [
+              {
+                "leftValue": "={{ $json.isDuplicate ? \"yes\" : \"\" }}",
+                "operator": {
+                  "type": "string",
+                  "operation": "notEmpty"
+                },
+                "rightValue": ""
+              }
+            ],
+            "combinator": "and"
+          }
+        }
+      },
+      {
+        "id": "5d687886-e365-48d6-95a9-5a78ac882c90",
+        "name": "Build duplicate row",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          3584,
+          16
+        ],
+        "parameters": {
+          "mode": "runOnceForAllItems",
+          "language": "javaScript",
+          "jsCode": "const doc = $('Validate and build rows').first().json.documentRow;\nconst check = $input.first().json || {};\nconst flags = JSON.parse(doc.flags_object || '[]');\nflags.push({ code: 'DUPLICATE_DOCUMENT', severity: 'error', field: 'document',\n  message: 'Duplicate invoice: this file or invoice number has already been processed. It was not added to the statistics again.',\n  evidence: doc.invoiceNumber || doc.sourceFile || null });\nlet rawObj = {};\ntry { rawObj = JSON.parse(doc.rawExtraction_object || '{}'); } catch (e) { rawObj = {}; }\nrawObj._pipeline = Object.assign({}, rawObj._pipeline || {}, {\n  duplicateMatch: { matchedId: check.matchedId || null, matchedDocumentId: check.matchedDocumentId || null, outcome: 'blocked_duplicate' },\n});\nreturn [{ json: {\n  ...doc,\n  documentId: doc.documentId + '-dup-' + Date.now(),\n  status: 'duplicate',\n  flags_object: JSON.stringify(flags),\n  rawExtraction_object: JSON.stringify(rawObj),\n} }];"
+        }
+      },
+      {
+        "id": "2b8706d3-0830-4c8c-b088-4671f4219b04",
+        "name": "Insert duplicate",
+        "type": "n8n-nodes-base.dataTable",
+        "typeVersion": 1.1,
+        "position": [
+          3808,
+          16
+        ],
+        "parameters": {
+          "resource": "row",
+          "operation": "insert",
+          "dataTableId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "HJDH1Frpj235Z3IH"
+          },
+          "columns": {
+            "mappingMode": "defineBelow",
+            "value": {
+              "documentId": "={{ $json.documentId }}",
+              "documentType": "={{ $json.documentType }}",
+              "sourceFile": "={{ $json.sourceFile }}",
+              "sourceHash": "={{ $json.sourceHash }}",
+              "invoiceKey": "={{ $json.invoiceKey }}",
+              "batchId": "={{ $json.batchId }}",
+              "issuer": "={{ $json.issuer }}",
+              "invoiceNumber": "={{ $json.invoiceNumber }}",
+              "invoiceDate": "={{ $json.invoiceDate ? $json.invoiceDate + \"T12:00:00.000Z\" : null }}",
+              "currency": "={{ $json.currency }}",
+              "printedTotalExVat": "={{ $json.printedTotalExVat }}",
+              "printedTotalIncVat": "={{ $json.printedTotalIncVat }}",
+              "shipmentCount": "={{ $json.shipmentCount }}",
+              "totalPallets": "={{ $json.totalPallets }}",
+              "totalHaulingWeightKg": "={{ $json.totalHaulingWeightKg }}",
+              "confidence": "={{ $json.confidence }}",
+              "status": "={{ $json.status }}",
+              "flags_object": "={{ $json.flags_object }}",
+              "rawExtraction_object": "={{ $json.rawExtraction_object }}"
+            },
+            "schema": [
+              {
+                "id": "documentId",
+                "displayName": "documentId",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "documentType",
+                "displayName": "documentType",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "sourceFile",
+                "displayName": "sourceFile",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "sourceHash",
+                "displayName": "sourceHash",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "invoiceKey",
+                "displayName": "invoiceKey",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "batchId",
+                "displayName": "batchId",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "issuer",
+                "displayName": "issuer",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "invoiceNumber",
+                "displayName": "invoiceNumber",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "invoiceDate",
+                "displayName": "invoiceDate",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "date",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "currency",
+                "displayName": "currency",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "printedTotalExVat",
+                "displayName": "printedTotalExVat",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "printedTotalIncVat",
+                "displayName": "printedTotalIncVat",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "shipmentCount",
+                "displayName": "shipmentCount",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "totalPallets",
+                "displayName": "totalPallets",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "totalHaulingWeightKg",
+                "displayName": "totalHaulingWeightKg",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "confidence",
+                "displayName": "confidence",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "status",
+                "displayName": "status",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "flags_object",
+                "displayName": "flags_object",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "rawExtraction_object",
+                "displayName": "rawExtraction_object",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "d15ae38f-cd9b-427e-aee5-3322744912de",
+        "name": "Flatten document",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          3584,
+          208
+        ],
+        "parameters": {
+          "mode": "runOnceForAllItems",
+          "language": "javaScript",
+          "jsCode": "const doc = $('Validate and build rows').first().json.documentRow;\nreturn [{ json: doc }];"
+        }
+      },
+      {
+        "id": "293f4573-c8ce-4f28-835b-f07a545d00c2",
+        "name": "Insert document",
+        "type": "n8n-nodes-base.dataTable",
+        "typeVersion": 1.1,
+        "position": [
+          3808,
+          208
+        ],
+        "parameters": {
+          "resource": "row",
+          "operation": "insert",
+          "dataTableId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "HJDH1Frpj235Z3IH"
+          },
+          "columns": {
+            "mappingMode": "defineBelow",
+            "value": {
+              "documentId": "={{ $json.documentId }}",
+              "documentType": "={{ $json.documentType }}",
+              "sourceFile": "={{ $json.sourceFile }}",
+              "sourceHash": "={{ $json.sourceHash }}",
+              "invoiceKey": "={{ $json.invoiceKey }}",
+              "batchId": "={{ $json.batchId }}",
+              "issuer": "={{ $json.issuer }}",
+              "invoiceNumber": "={{ $json.invoiceNumber }}",
+              "invoiceDate": "={{ $json.invoiceDate ? $json.invoiceDate + \"T12:00:00.000Z\" : null }}",
+              "currency": "={{ $json.currency }}",
+              "printedTotalExVat": "={{ $json.printedTotalExVat }}",
+              "printedTotalIncVat": "={{ $json.printedTotalIncVat }}",
+              "shipmentCount": "={{ $json.shipmentCount }}",
+              "totalPallets": "={{ $json.totalPallets }}",
+              "totalHaulingWeightKg": "={{ $json.totalHaulingWeightKg }}",
+              "confidence": "={{ $json.confidence }}",
+              "status": "={{ $json.status }}",
+              "flags_object": "={{ $json.flags_object }}",
+              "rawExtraction_object": "={{ $json.rawExtraction_object }}"
+            },
+            "schema": [
+              {
+                "id": "documentId",
+                "displayName": "documentId",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "documentType",
+                "displayName": "documentType",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "sourceFile",
+                "displayName": "sourceFile",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "sourceHash",
+                "displayName": "sourceHash",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "invoiceKey",
+                "displayName": "invoiceKey",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "batchId",
+                "displayName": "batchId",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "issuer",
+                "displayName": "issuer",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "invoiceNumber",
+                "displayName": "invoiceNumber",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "invoiceDate",
+                "displayName": "invoiceDate",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "date",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "currency",
+                "displayName": "currency",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "printedTotalExVat",
+                "displayName": "printedTotalExVat",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "printedTotalIncVat",
+                "displayName": "printedTotalIncVat",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "shipmentCount",
+                "displayName": "shipmentCount",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "totalPallets",
+                "displayName": "totalPallets",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "totalHaulingWeightKg",
+                "displayName": "totalHaulingWeightKg",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "confidence",
+                "displayName": "confidence",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "status",
+                "displayName": "status",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "flags_object",
+                "displayName": "flags_object",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "rawExtraction_object",
+                "displayName": "rawExtraction_object",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "162cb683-4fd8-4de9-860d-9c5c087974b1",
+        "name": "Flatten shipments",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          4032,
+          208
+        ],
+        "parameters": {
+          "mode": "runOnceForAllItems",
+          "language": "javaScript",
+          "jsCode": "const rows = $('Validate and build rows').first().json.shipmentRows || [];\nreturn rows.map(row => ({ json: row }));"
+        }
+      },
+      {
+        "id": "5597be22-7713-4655-8e3d-fced4258ed29",
+        "name": "Insert shipments",
+        "type": "n8n-nodes-base.dataTable",
+        "typeVersion": 1.1,
+        "position": [
+          4256,
+          208
+        ],
+        "parameters": {
+          "resource": "row",
+          "operation": "insert",
+          "dataTableId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "RCNYmk0aPPU0gNJj"
+          },
+          "columns": {
+            "mappingMode": "defineBelow",
+            "value": {
+              "documentId": "={{ $json.documentId }}",
+              "shipmentKey": "={{ $json.shipmentKey }}",
+              "shipmentId": "={{ $json.shipmentId }}",
+              "shipmentDate": "={{ $json.shipmentDate ? $json.shipmentDate + \"T12:00:00.000Z\" : null }}",
+              "company": "={{ $json.company }}",
+              "fromCity": "={{ $json.fromCity }}",
+              "toCity": "={{ $json.toCity }}",
+              "bookedAt": "={{ $json.bookedAt }}",
+              "haulageContractor": "={{ $json.haulageContractor }}",
+              "pallets": "={{ $json.pallets }}",
+              "grossWeightKg": "={{ $json.grossWeightKg }}",
+              "haulingWeightKg": "={{ $json.haulingWeightKg }}",
+              "priceExVat": "={{ $json.priceExVat }}",
+              "priceIncVat": "={{ $json.priceIncVat }}",
+              "vatRate": "={{ $json.vatRate }}",
+              "pricePerPalletExVat": "={{ $json.pricePerPalletExVat }}",
+              "pricePerKgExVat": "={{ $json.pricePerKgExVat }}",
+              "reference": "={{ $json.reference }}",
+              "service": "={{ $json.service }}",
+              "temperature": "={{ $json.temperature }}",
+              "volumeM3": "={{ $json.volumeM3 }}",
+              "co2Kg": "={{ $json.co2Kg }}",
+              "confidence": "={{ $json.confidence }}",
+              "status": "={{ $json.status }}",
+              "flags_object": "={{ $json.flags_object }}"
+            },
+            "schema": [
+              {
+                "id": "documentId",
+                "displayName": "documentId",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "shipmentKey",
+                "displayName": "shipmentKey",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "shipmentId",
+                "displayName": "shipmentId",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "shipmentDate",
+                "displayName": "shipmentDate",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "date",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "company",
+                "displayName": "company",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "fromCity",
+                "displayName": "fromCity",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "toCity",
+                "displayName": "toCity",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "bookedAt",
+                "displayName": "bookedAt",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "haulageContractor",
+                "displayName": "haulageContractor",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "pallets",
+                "displayName": "pallets",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "grossWeightKg",
+                "displayName": "grossWeightKg",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "haulingWeightKg",
+                "displayName": "haulingWeightKg",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "priceExVat",
+                "displayName": "priceExVat",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "priceIncVat",
+                "displayName": "priceIncVat",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "vatRate",
+                "displayName": "vatRate",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "pricePerPalletExVat",
+                "displayName": "pricePerPalletExVat",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "pricePerKgExVat",
+                "displayName": "pricePerKgExVat",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "reference",
+                "displayName": "reference",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "service",
+                "displayName": "service",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "temperature",
+                "displayName": "temperature",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "volumeM3",
+                "displayName": "volumeM3",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "co2Kg",
+                "displayName": "co2Kg",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "confidence",
+                "displayName": "confidence",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "number",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "status",
+                "displayName": "status",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              },
+              {
+                "id": "flags_object",
+                "displayName": "flags_object",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "type": "string",
+                "canBeUsedToMatch": true
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "connections": {
+      "Upload invoice": {
+        "main": [
+          [
+            {
+              "node": "Prepare file",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Prepare file": {
+        "main": [
+          [
+            {
+              "node": "Get document type",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Get document type": {
+        "main": [
+          [
+            {
+              "node": "Prompt config",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Prompt config": {
+        "main": [
+          [
+            {
+              "node": "Has config error?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Has config error?": {
+        "main": [
+          [
+            {
+              "node": "Validate and build rows",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Route by media type",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Validate and build rows": {
+        "main": [
+          [
+            {
+              "node": "Get existing document",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Route by media type": {
+        "main": [
+          [
+            {
+              "node": "Image size",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Analyze PDF",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Unsupported media",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Image size": {
+        "main": [
+          [
+            {
+              "node": "Upscale full",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Upscale full": {
+        "main": [
+          [
+            {
+              "node": "Crop left columns",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Crop left columns": {
+        "main": [
+          [
+            {
+              "node": "Build vision request",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Build vision request": {
+        "main": [
+          [
+            {
+              "node": "Analyze with DeepSeek",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Analyze with DeepSeek": {
+        "main": [
+          [
+            {
+              "node": "Parse extraction",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Parse extraction": {
+        "main": [
+          [
+            {
+              "node": "Validate and build rows",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Analyze PDF": {
+        "main": [
+          [
+            {
+              "node": "Parse extraction",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Unsupported media": {
+        "main": [
+          [
+            {
+              "node": "Validate and build rows",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Get existing document": {
+        "main": [
+          [
+            {
+              "node": "Check existing",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Check existing": {
+        "main": [
+          [
+            {
+              "node": "Is duplicate?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Is duplicate?": {
+        "main": [
+          [
+            {
+              "node": "Build duplicate row",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Flatten document",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Build duplicate row": {
+        "main": [
+          [
+            {
+              "node": "Insert duplicate",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Flatten document": {
+        "main": [
+          [
+            {
+              "node": "Insert document",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Insert document": {
+        "main": [
+          [
+            {
+              "node": "Flatten shipments",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Flatten shipments": {
+        "main": [
+          [
+            {
+              "node": "Insert shipments",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "nodeGroups": [],
+    "authors": "Olle Pridiuksson (via MCP)",
+    "name": "Keep duplicate preview thumbnail",
+    "description": "Preserve uploaded previewDataUrl on duplicate audit rows in Build duplicate row so Audit Log & Trust Flags shows the uploaded preview.",
+    "autosaved": false,
+    "createdAt": "2026-12-05T13:58:15.815Z",
+    "updatedAt": "2026-12-05T13:58:16.000Z",
+    "workflowPublishHistory": [
+      {
+        "id": 102,
+        "workflowId": "3sstoZjxxcwwhTYR",
+        "versionId": "9c6c7d96-5f96-429b-b8e5-0999665ff176",
+        "event": "activated",
+        "userId": "05c0d543-fb27-47b9-9713-400a3cc768de",
+        "createdAt": "2026-12-05T13:58:16.081Z"
+      }
+    ]
+  },
+  "parentFolder": null
+}

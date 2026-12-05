@@ -1,0 +1,118 @@
+{
+  "documentType": "transport_invoice",
+  "issuer": null,
+  "invoiceNumber": "F301591119",
+  "invoiceDate": "2026-10-28",
+  "currency": null,
+  "customer": "Stockholms Stadsmission",
+  "printedTotalExVat": null,
+  "printedTotalIncVat": null,
+  "vatRate": null,
+  "shipments": [
+    {
+      "shipmentId": "2065247",
+      "shipmentDate": "2026-10-27",
+      "company": null,
+      "fromCity": null,
+      "fromCitySource": "missing",
+      "toCity": "Örebro",
+      "toCitySource": "explicit",
+      "bookedAt": null,
+      "haulageContractor": null,
+      "pallets": 1,
+      "grossWeightKg": null,
+      "haulingWeightKg": null,
+      "printedTotal": 1200.0,
+      "printedTotalSource": "printed",
+      "pricePrinted": 1200.0,
+      "vatRate": null,
+      "vatAmount": null,
+      "priceExVat": 1200.0,
+      "priceIncVat": null,
+      "priceBasis": "unknown",
+      "reference": "4140 Matmissionen Sv",
+      "service": "Frakt 1 Pall Örebro",
+      "temperature": null,
+      "volumeM3": null,
+      "co2Kg": null,
+      "confidence": 0.95,
+      "evidence": {
+        "date": "Lev.dat 261027",
+        "fromTo": "Frakt 1 Pall Örebro",
+        "pallets": "Frakt 1 Pall Örebro",
+        "price": "Summa 1200.00",
+        "reference": "Er Ref 4140 Matmissionen Sv",
+        "weights": null
+      }
+    },
+    {
+      "shipmentId": "2065254",
+      "shipmentDate": "2026-10-27",
+      "company": null,
+      "fromCity": null,
+      "fromCitySource": "missing",
+      "toCity": "Västerås",
+      "toCitySource": "explicit",
+      "bookedAt": null,
+      "haulageContractor": null,
+      "pallets": 1,
+      "grossWeightKg": null,
+      "haulingWeightKg": null,
+      "printedTotal": 800.0,
+      "printedTotalSource": "printed",
+      "pricePrinted": 800.0,
+      "vatRate": null,
+      "vatAmount": null,
+      "priceExVat": 800.0,
+      "priceIncVat": null,
+      "priceBasis": "unknown",
+      "reference": "4140 Matmissionen Sv",
+      "service": "Frakt 1 Pall Västerås/Eskilstuna",
+      "temperature": null,
+      "volumeM3": null,
+      "co2Kg": null,
+      "confidence": 0.95,
+      "evidence": {
+        "date": "Lev.dat 261027",
+        "fromTo": "Frakt 1 Pall Västerås/Eskilstuna",
+        "pallets": "Frakt 1 Pall Västerås/Eskilstuna",
+        "price": "Summa 800.00",
+        "reference": "Er Ref 4140 Matmissionen Sv",
+        "weights": null
+      }
+    }
+  ],
+  "documentConfidence": 0.9,
+  "warnings": [
+    {
+      "code": "NO_VAT_INFO",
+      "message": "No VAT information is printed on the document for shipment 2065247. Price basis set to unknown.",
+      "evidence": null,
+      "field": "shipments[0].priceBasis"
+    },
+    {
+      "code": "NO_VAT_INFO",
+      "message": "No VAT information is printed on the document for shipment 2065254. Price basis set to unknown.",
+      "evidence": null,
+      "field": "shipments[1].priceBasis"
+    },
+    {
+      "code": "MISSING_FROM_CITY",
+      "message": "From city is missing for shipment 2065247.",
+      "evidence": null,
+      "field": "shipments[0].fromCity"
+    },
+    {
+      "code": "MISSING_FROM_CITY",
+      "message": "From city is missing for shipment 2065254.",
+      "evidence": null,
+      "field": "shipments[1].fromCity"
+    },
+    {
+      "code": "MISSING_INVOICE_TOTALS",
+      "message": "Document total ex VAT and inc VAT are not printed on the document.",
+      "evidence": null,
+      "field": "printedTotalExVat"
+    }
+  ]
+}

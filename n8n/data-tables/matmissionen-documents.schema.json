@@ -1,0 +1,25 @@
+{
+  "projectId": "T620xqWFNre1UVwf",
+  "name": "matmissionen_documents",
+  "columns": [
+    { "name": "documentId", "type": "string" },
+    { "name": "documentType", "type": "string" },
+    { "name": "sourceFile", "type": "string" },
+    { "name": "sourceHash", "type": "string" },
+    { "name": "invoiceKey", "type": "string" },
+    { "name": "batchId", "type": "string" },
+    { "name": "issuer", "type": "string" },
+    { "name": "invoiceNumber", "type": "string" },
+    { "name": "invoiceDate", "type": "date" },
+    { "name": "currency", "type": "string" },
+    { "name": "printedTotalExVat", "type": "number" },
+    { "name": "printedTotalIncVat", "type": "number" },
+    { "name": "shipmentCount", "type": "number" },
+    { "name": "totalPallets", "type": "number" },
+    { "name": "totalHaulingWeightKg", "type": "number" },
+    { "name": "confidence", "type": "number" },
+    { "name": "status", "type": "string" },
+    { "name": "flags_object", "type": "string" },
+    { "name": "rawExtraction_object", "type": "string" }
+  ]
+}

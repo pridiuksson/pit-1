@@ -1,0 +1,59 @@
+{
+  "document": {
+    "documentType": "transport_invoice",
+    "invoiceNumber": "F301591119",
+    "invoiceDate": "2026-10-28",
+    "issuer": null,
+    "shipmentCount": 2,
+    "totalPallets": 2,
+    "totalHaulingWeightKg": 0,
+    "status": "needs_review"
+  },
+  "shipments": [
+    {
+      "shipmentId": "2065247",
+      "shipmentDate": "2026-10-27",
+      "company": "Supplier A",
+      "fromCity": null,
+      "toCity": "Örebro",
+      "bookedAt": null,
+      "haulageContractor": null,
+      "pallets": 1,
+      "grossWeightKg": null,
+      "haulingWeightKg": null,
+      "priceExVat": 1200.0,
+      "priceIncVat": 1500.0,
+      "pricePerPalletExVat": 1200.0,
+      "pricePerKgExVat": null
+    },
+    {
+      "shipmentId": "2065254",
+      "shipmentDate": "2026-10-27",
+      "company": "Supplier A",
+      "fromCity": null,
+      "toCity": "Västerås",
+      "bookedAt": null,
+      "haulageContractor": null,
+      "pallets": 1,
+      "grossWeightKg": null,
+      "haulingWeightKg": null,
+      "priceExVat": 800.0,
+      "priceIncVat": 1000.0,
+      "pricePerPalletExVat": 800.0,
+      "pricePerKgExVat": null
+    }
+  ],
+  "requiredFlagCodes": [
+    "CITY_MISSING",
+    "WEIGHT_MISSING",
+    "UNIT_MISMATCH",
+    "HAULIER_MISSING",
+    "BOOKED_AT_MISSING",
+    "ISSUER_NOT_FOUND",
+    "INVOICE_TOTAL_MISSING",
+    "VAT_RATE_ASSUMED"
+  ],
+  "forbiddenFlagCodes": [
+    "COMPANY_MISSING"
+  ]
+}

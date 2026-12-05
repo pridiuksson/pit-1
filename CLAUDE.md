@@ -4,6 +4,7 @@ Follow this sequence for every non-trivial change:
 
 **Grill** *(if high-stakes or external deps)* — `.claude/skills/grill/SKILL.md` — Adversarial research, web-verified claims
 **Peer review** *(quick gut check)* — `.claude/skills/peer-review/SKILL.md` — Second opinion from a different LLM
+**Show me** *(explain)* — `.claude/skills/show-me/SKILL.md` — Diagram or explain how a system works: a sketch, an explainer page, or a decision explainer
 **Ticket** *(backlog management)* — `.claude/skills/ticket/SKILL.md` — Create agent-ready tickets with peer review
 **Work** *(ticket execution)* — `.claude/skills/work/SKILL.md` — Execute a ticket end-to-end: verify, implement, peer-review, complete
 **Commit** — `.claude/skills/commit/SKILL.md` — Structured commits (never `git commit` directly)
@@ -45,5 +46,6 @@ Skills are the authoritative implementations. `src/lib/` is legacy prototype cod
 | `Knowledge/ai-scoring.md` | **Confidence scoring deep-dive**: four-signal composite scorer, deliverables in execution order, eval harness design, what to borrow from Steep Dashboard |
 | `Knowledge/infra.md` | **Infrastructure**: env vars, API keys, external services |
 | `Knowledge/eval.md` | **Eval harness**: ground truth format, scoring metrics, regression detection, running evals |
+| `.claude/plans/matmissionen.md` | **Matmissionen plan**: n8n document trust pipeline — sample documents, data model, workflows, validation rules, decisions, open questions |
 
 ---

@@ -1,0 +1,90 @@
+{
+  "document": {
+    "documentType": "transport_invoice",
+    "invoiceNumber": "100248696",
+    "invoiceDate": null,
+    "issuer": null,
+    "shipmentCount": 4,
+    "totalPallets": 9,
+    "totalHaulingWeightKg": 3700,
+    "status": "needs_review"
+  },
+  "shipments": [
+    {
+      "shipmentId": "6316665865",
+      "shipmentDate": "2026-03-06",
+      "company": null,
+      "fromCity": "Malmö",
+      "toCity": "Kalmar",
+      "bookedAt": null,
+      "haulageContractor": null,
+      "pallets": 2,
+      "grossWeightKg": 650,
+      "haulingWeightKg": 740,
+      "priceExVat": 1912.32,
+      "priceIncVat": 2390.4,
+      "pricePerPalletExVat": 956.16,
+      "pricePerKgExVat": 2.5842
+    },
+    {
+      "shipmentId": "6359194203",
+      "shipmentDate": "2026-10-12",
+      "company": null,
+      "fromCity": "Malmö",
+      "toCity": "Trollhättan",
+      "bookedAt": null,
+      "haulageContractor": null,
+      "pallets": 2,
+      "grossWeightKg": 750,
+      "haulingWeightKg": 1110,
+      "priceExVat": 3662.83,
+      "priceIncVat": 4578.54,
+      "pricePerPalletExVat": 1831.42,
+      "pricePerKgExVat": 3.2998
+    },
+    {
+      "shipmentId": "6360483520",
+      "shipmentDate": "2026-10-19",
+      "company": "Supplier C",
+      "fromCity": "Västervik",
+      "toCity": "Trollhättan",
+      "bookedAt": null,
+      "haulageContractor": null,
+      "pallets": 3,
+      "grossWeightKg": 450,
+      "haulingWeightKg": 1110,
+      "priceExVat": 3182.14,
+      "priceIncVat": 3977.68,
+      "pricePerPalletExVat": 1060.71,
+      "pricePerKgExVat": 2.8668
+    },
+    {
+      "shipmentId": "6360529272",
+      "shipmentDate": "2026-10-19",
+      "company": "Supplier C",
+      "fromCity": "Västervik",
+      "toCity": "Linköping",
+      "bookedAt": null,
+      "haulageContractor": null,
+      "pallets": 2,
+      "grossWeightKg": 300,
+      "haulingWeightKg": 740,
+      "priceExVat": null,
+      "priceIncVat": null,
+      "pricePerPalletExVat": null,
+      "pricePerKgExVat": null
+    }
+  ],
+  "requiredFlagCodes": [
+    "SHIPMENT_TOTAL_MISSING",
+    "DATE_CLUSTER_OUTLIER",
+    "INVOICE_DATE_MISSING",
+    "INVOICE_TOTAL_MISSING",
+    "ISSUER_NOT_FOUND",
+    "HAULIER_MISSING",
+    "VAT_RATE_ASSUMED"
+  ],
+  "forbiddenFlagCodes": [
+    "COMPANY_MISSING"
+  ]
+}
