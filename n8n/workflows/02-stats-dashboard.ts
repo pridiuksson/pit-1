@@ -1,0 +1,1283 @@
+import { workflow, node, trigger, expr, switchCase } from '@n8n/workflow-sdk';
+
+// ---------------------------------------------------------------------------
+// 02-stats-dashboard
+// GET /webhook/matmissionen/stats -> Read documents & shipments Data Tables
+// -> Aggregate KPIs, breakdowns, supplier quality, insights & energy totals
+// -> Route by ?format=json|csv|html -> Respond to Webhook.
+// ---------------------------------------------------------------------------
+
+const statsWebhook = trigger({
+  type: 'n8n-nodes-base.webhook',
+  version: 2.1,
+  config: {
+    name: 'Stats webhook',
+    parameters: {
+      httpMethod: 'GET',
+      path: 'matmissionen/stats',
+      authentication: 'none',
+      responseMode: 'responseNode',
+      options: {},
+    },
+  },
+});
+
+const readDocuments = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read documents',
+    alwaysOutputData: true,
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'HJDH1Frpj235Z3IH' },
+      returnAll: true,
+    },
+  },
+});
+
+const readShipments = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read shipments',
+    alwaysOutputData: true,
+    executeOnce: true,
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'RCNYmk0aPPU0gNJj' },
+      returnAll: true,
+    },
+  },
+});
+
+const aggregateStats = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Aggregate stats',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+function numOrNull(v) {
+  if (typeof v === 'number' && isFinite(v)) return v;
+  if (typeof v === 'string' && v.trim() !== '') {
+    var s = v.replace(/\\b(SEK|KR)\\b/gi, '').replace(/[\\s\\u00A0]/g, '');
+    if (/,\\d{1,2}$/.test(s)) {
+      s = s.replace(/\\./g, '').replace(',', '.');
+    } else {
+      s = s.replace(/,/g, '');
+    }
+    var n = Number(s);
+    if (isFinite(n)) return n;
+  }
+  return null;
+}
+function round2(n) {
+  return Math.round(n * 100) / 100;
+}
+function round4(n) {
+  return Math.round(n * 10000) / 10000;
+}
+function parseFlags(val) {
+  if (Array.isArray(val)) return val;
+  if (typeof val === 'string' && val.trim() !== '') {
+    try {
+      var parsed = JSON.parse(val);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+      return [];
+    }
+  }
+  return [];
+}
+function parseObj(val) {
+  if (val && typeof val === 'object' && !Array.isArray(val)) return val;
+  if (typeof val === 'string' && val.trim() !== '') {
+    try {
+      var parsed = JSON.parse(val);
+      return (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch (e) {
+      return {};
+    }
+  }
+  return {};
+}
+function hasFlagCode(flags, code) {
+  for (var i = 0; i < flags.length; i++) {
+    if (flags[i] && flags[i].code === code) return true;
+  }
+  return false;
+}
+function escHtml(s) {
+  if (s === null || s === undefined) return '';
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+function fmtDate(v) {
+  if (!v) return '';
+  var s = String(v).trim();
+  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) return s;
+  if (/^\\d{4}-\\d{2}-\\d{2}T12:00:00/.test(s)) return s.slice(0, 10);
+  var d = new Date(s);
+  if (!isNaN(d.getTime())) {
+    try {
+      return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm' }).format(d);
+    } catch (e) {
+      return new Date(d.getTime() + 3600 * 1000).toISOString().slice(0, 10);
+    }
+  }
+  return '';
+}
+function fmtInt(n) {
+  if (n === null || n === undefined || !isFinite(n)) return '—';
+  return Math.round(n).toString().replace(/\\B(?=(\\d{3})+(?!\\d))/g, ',');
+}
+function fmtDec(n, decimals) {
+  if (n === null || n === undefined || !isFinite(n)) return '—';
+  var d = typeof decimals === 'number' ? decimals : 2;
+  var fixed = Number(n).toFixed(d);
+  var parts = fixed.split('.');
+  parts[0] = parts[0].replace(/\\B(?=(\\d{3})+(?!\\d))/g, ',');
+  return parts.length > 1 ? parts[0] + '.' + parts[1] : parts[0];
+}
+function fmtPct(ratio) {
+  if (ratio === null || ratio === undefined || !isFinite(ratio)) return '0.0%';
+  return (ratio * 100).toFixed(1) + '%';
+}
+function csvCell(val) {
+  if (val === null || val === undefined) return '';
+  var s = String(val);
+  if (s.length > 0) {
+    var trimmed = s.replace(/^[\\s]+/, '');
+    var first = s.charAt(0);
+    var firstTrim = trimmed.charAt(0);
+    if (first === '=' || first === '+' || first === '-' || first === '@' || first === '\\t' || first === '\\r' || firstTrim === '=' || firstTrim === '+' || firstTrim === '-' || firstTrim === '@') {
+      s = "'" + s;
+    }
+  }
+  if (s.indexOf(',') !== -1 || s.indexOf('"') !== -1 || s.indexOf('\\n') !== -1 || s.indexOf('\\r') !== -1) {
+    return '"' + s.replace(/"/g, '""') + '"';
+  }
+  return s;
+}
+
+// ---------------------------------------------------------------------------
+// Load inputs (supports live n8n execution AND run-unit.mjs test mocking)
+// ---------------------------------------------------------------------------
+var query = {};
+var rawDocs = [];
+var rawShipments = [];
+var inputFirst = {};
+try {
+  if ($input && typeof $input.first === 'function') {
+    var firstItem = $input.first();
+    if (firstItem && firstItem.json) inputFirst = firstItem.json;
+  }
+} catch (e) {}
+
+if (Array.isArray(inputFirst.documents) || Array.isArray(inputFirst.shipments)) {
+  rawDocs = Array.isArray(inputFirst.documents) ? inputFirst.documents : [];
+  rawShipments = Array.isArray(inputFirst.shipments) ? inputFirst.shipments : [];
+  query = inputFirst.query || {};
+} else {
+  try {
+    var wh = $('Stats webhook').first();
+    query = (wh && wh.json && wh.json.query) ? wh.json.query : (inputFirst.query || {});
+  } catch (e) {
+    query = inputFirst.query || {};
+  }
+  try {
+    rawDocs = $('Read documents').all().map(function (i) { return i.json; });
+  } catch (e) {
+    rawDocs = [];
+  }
+  try {
+    rawShipments = $('Read shipments').all().map(function (i) { return i.json; });
+  } catch (e) {
+    rawShipments = [];
+  }
+}
+
+var rawFormatVal = query && query.format ? (Array.isArray(query.format) ? query.format[0] : query.format) : 'html';
+var rawFormat = rawFormatVal ? String(rawFormatVal).trim().toLowerCase() : 'html';
+var format = rawFormat === 'json' ? 'json' : (rawFormat === 'csv' ? 'csv' : 'html');
+var rawBatchVal = query && query.batchId ? (Array.isArray(query.batchId) ? query.batchId[0] : query.batchId) : '';
+var batchId = rawBatchVal ? String(rawBatchVal).trim() : '';
+
+// Filter synthetic empty rows emitted by alwaysOutputData: true
+var allDocs = rawDocs.filter(function (d) {
+  return Boolean(d && typeof d === 'object' && Object.keys(d).length > 0 && !d.error);
+});
+var allShipments = rawShipments.filter(function (s) {
+  return Boolean(s && typeof s === 'object' && Object.keys(s).length > 0 && !s.error);
+});
+
+// Optional ?batchId= filter
+var scopedDocs = allDocs;
+var scopedShipments = allShipments;
+if (batchId) {
+  scopedDocs = allDocs.filter(function (d) {
+    return String(d.batchId || '') === batchId;
+  });
+  var batchDocIds = Object.create(null);
+  for (var bi = 0; bi < scopedDocs.length; bi++) {
+    if (scopedDocs[bi].documentId) batchDocIds[scopedDocs[bi].documentId] = true;
+  }
+  scopedShipments = allShipments.filter(function (s) {
+    return Boolean(s.documentId && batchDocIds[s.documentId]);
+  });
+}
+
+// Exclude duplicates & track failed / document types
+var duplicateDocuments = 0;
+var nonDupDocs = [];
+for (var di = 0; di < scopedDocs.length; di++) {
+  if (scopedDocs[di].status === 'duplicate') {
+    duplicateDocuments++;
+  } else {
+    nonDupDocs.push(scopedDocs[di]);
+  }
+}
+
+var failedDocuments = 0;
+var activeDocs = [];
+for (var ni = 0; ni < nonDupDocs.length; ni++) {
+  if (nonDupDocs[ni].status === 'failed') {
+    failedDocuments++;
+  } else {
+    activeDocs.push(nonDupDocs[ni]);
+  }
+}
+
+var activeTransportDocs = [];
+var energyDocs = [];
+var docMap = Object.create(null);
+var activeTransportDocIds = Object.create(null);
+var nonTransportOrBadDocIds = Object.create(null);
+
+for (var si = 0; si < scopedDocs.length; si++) {
+  var sd = scopedDocs[si];
+  var sdType = sd.documentType || 'transport_invoice';
+  if (sd.status === 'duplicate' || sd.status === 'failed' || sdType !== 'transport_invoice') {
+    if (sd.documentId) nonTransportOrBadDocIds[sd.documentId] = true;
+  }
+}
+
+for (var ai = 0; ai < activeDocs.length; ai++) {
+  var ad = activeDocs[ai];
+  if (ad.documentId) docMap[ad.documentId] = ad;
+  var dt = ad.documentType || 'transport_invoice';
+  if (dt === 'transport_invoice') {
+    activeTransportDocs.push(ad);
+    if (ad.documentId) activeTransportDocIds[ad.documentId] = true;
+  } else if (dt === 'energy_bill') {
+    energyDocs.push(ad);
+  }
+}
+
+var activeTransportShipments = [];
+for (var shi = 0; shi < scopedShipments.length; shi++) {
+  var sh = scopedShipments[shi];
+  if (sh.status === 'duplicate') continue;
+  if (sh.documentId) {
+    if (activeTransportDocIds[sh.documentId]) {
+      activeTransportShipments.push(sh);
+    } else if (!nonTransportOrBadDocIds[sh.documentId]) {
+      activeTransportShipments.push(sh);
+    }
+  } else {
+    activeTransportShipments.push(sh);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Transport KPIs & Coverage
+// ---------------------------------------------------------------------------
+var totalPallets = 0;
+var totalHaulingWeightKg = 0;
+var totalGrossWeightKg = 0;
+var totalPriceExVat = 0;
+var totalPriceIncVat = 0;
+
+var priceRows = 0;
+var weightRows = 0;
+var palletCostedRows = 0;
+var palletCostedPallets = 0;
+var palletCostedPrice = 0;
+var kgCostedRows = 0;
+var kgCostedWeightKg = 0;
+var kgCostedPrice = 0;
+
+for (var ti = 0; ti < activeTransportShipments.length; ti++) {
+  var row = activeTransportShipments[ti];
+  var pal = numOrNull(row.pallets);
+  var haulKg = numOrNull(row.haulingWeightKg);
+  var grossKg = numOrNull(row.grossWeightKg);
+  var exVat = numOrNull(row.priceExVat);
+  var incVat = numOrNull(row.priceIncVat);
+
+  if (pal !== null) totalPallets += pal;
+  if (haulKg !== null) {
+    totalHaulingWeightKg += haulKg;
+    if (haulKg > 0) weightRows++;
+  }
+  if (grossKg !== null) totalGrossWeightKg += grossKg;
+  if (exVat !== null) {
+    totalPriceExVat += exVat;
+    priceRows++;
+  }
+  if (incVat !== null) totalPriceIncVat += incVat;
+
+  if (exVat !== null && pal !== null && pal > 0) {
+    palletCostedRows++;
+    palletCostedPallets += pal;
+    palletCostedPrice += exVat;
+  }
+  if (exVat !== null && haulKg !== null && haulKg > 0) {
+    kgCostedRows++;
+    kgCostedWeightKg += haulKg;
+    kgCostedPrice += exVat;
+  }
+}
+
+totalPallets = round2(totalPallets);
+totalHaulingWeightKg = round2(totalHaulingWeightKg);
+totalGrossWeightKg = round2(totalGrossWeightKg);
+totalPriceExVat = round2(totalPriceExVat);
+totalPriceIncVat = round2(totalPriceIncVat);
+
+var costPerPalletExVat = palletCostedPallets > 0 ? round2(palletCostedPrice / palletCostedPallets) : null;
+var costPerKgExVat = kgCostedWeightKg > 0 ? round4(kgCostedPrice / kgCostedWeightKg) : null;
+
+var coverage = {
+  priceRows: priceRows,
+  weightRows: weightRows,
+  totalRows: activeTransportShipments.length,
+  palletCostedRows: palletCostedRows,
+  palletCostedPallets: round2(palletCostedPallets),
+  kgCostedRows: kgCostedRows,
+  kgCostedWeightKg: round2(kgCostedWeightKg),
+};
+
+// ---------------------------------------------------------------------------
+// City Breakdowns (byToCity, byFromCity)
+// ---------------------------------------------------------------------------
+function buildCityBreakdown(field) {
+  var map = Object.create(null);
+  for (var i = 0; i < activeTransportShipments.length; i++) {
+    var s = activeTransportShipments[i];
+    var city = (s[field] && String(s[field]).trim()) ? String(s[field]).trim() : 'Unknown';
+    if (!map[city]) {
+      map[city] = { city: city, shipments: 0, pallets: 0, haulingWeightKg: 0, priceExVat: 0, priceIncVat: 0 };
+    }
+    var g = map[city];
+    g.shipments++;
+    g.pallets += (numOrNull(s.pallets) || 0);
+    g.haulingWeightKg += (numOrNull(s.haulingWeightKg) || 0);
+    g.priceExVat += (numOrNull(s.priceExVat) || 0);
+    g.priceIncVat += (numOrNull(s.priceIncVat) || 0);
+  }
+  var list = Object.keys(map).map(function (k) {
+    var g = map[k];
+    return {
+      city: g.city,
+      shipments: g.shipments,
+      pallets: round2(g.pallets),
+      haulingWeightKg: round2(g.haulingWeightKg),
+      priceExVat: round2(g.priceExVat),
+      priceIncVat: round2(g.priceIncVat),
+    };
+  });
+  list.sort(function (a, b) {
+    if (b.priceExVat !== a.priceExVat) return b.priceExVat - a.priceExVat;
+    if (b.shipments !== a.shipments) return b.shipments - a.shipments;
+    return a.city.localeCompare(b.city);
+  });
+  return list;
+}
+
+var byToCity = buildCityBreakdown('toCity');
+var byFromCity = buildCityBreakdown('fromCity');
+
+// ---------------------------------------------------------------------------
+// Quality Breakdowns (byCompany, byBookedAt, byHaulageContractor)
+// ---------------------------------------------------------------------------
+function buildQualityBreakdown(field, blankLabel) {
+  var map = Object.create(null);
+  for (var i = 0; i < activeTransportShipments.length; i++) {
+    var s = activeTransportShipments[i];
+    var label = (s[field] && String(s[field]).trim()) ? String(s[field]).trim() : blankLabel;
+    if (!map[label]) {
+      map[label] = {
+        supplier: label,
+        docSet: Object.create(null),
+        shipments: 0,
+        pallets: 0,
+        haulingWeightKg: 0,
+        priceExVat: 0,
+        priceIncVat: 0,
+        palCostedRows: 0,
+        palCostPallets: 0,
+        palCostPrice: 0,
+        kgCostedRows: 0,
+        kgCostWeight: 0,
+        kgCostPrice: 0,
+        flaggedShipments: 0,
+        missingWeightShipments: 0,
+        missingTotalShipments: 0,
+        missingFieldShipments: 0,
+      };
+    }
+    var g = map[label];
+    if (s.documentId) g.docSet[s.documentId] = true;
+    g.shipments++;
+
+    var pal = numOrNull(s.pallets);
+    var haulKg = numOrNull(s.haulingWeightKg);
+    var exVat = numOrNull(s.priceExVat);
+    var incVat = numOrNull(s.priceIncVat);
+    var sFlags = parseFlags(s.flags_object);
+
+    if (pal !== null) g.pallets += pal;
+    if (haulKg !== null) g.haulingWeightKg += haulKg;
+    if (exVat !== null) g.priceExVat += exVat;
+    if (incVat !== null) g.priceIncVat += incVat;
+
+    if (exVat !== null && pal !== null && pal > 0) {
+      g.palCostedRows++;
+      g.palCostPallets += pal;
+      g.palCostPrice += exVat;
+    }
+    if (exVat !== null && haulKg !== null && haulKg > 0) {
+      g.kgCostedRows++;
+      g.kgCostWeight += haulKg;
+      g.kgCostPrice += exVat;
+    }
+
+    if (sFlags.length > 0 || s.status === 'needs_review') {
+      g.flaggedShipments++;
+    }
+    if (haulKg === null) {
+      g.missingWeightShipments++;
+    }
+    if (exVat === null) {
+      g.missingTotalShipments++;
+    }
+    var hasFrom = Boolean(s.fromCity && String(s.fromCity).trim());
+    var hasTo = Boolean(s.toCity && String(s.toCity).trim());
+    var hasDate = Boolean(s.shipmentDate && String(s.shipmentDate).trim());
+    if (haulKg === null || exVat === null || !hasFrom || !hasTo || !hasDate || pal === null) {
+      g.missingFieldShipments++;
+    }
+  }
+
+  var list = Object.keys(map).map(function (k) {
+    var g = map[k];
+    var docCount = Object.keys(g.docSet).length;
+    return {
+      supplier: g.supplier,
+      documents: docCount,
+      shipments: g.shipments,
+      pallets: round2(g.pallets),
+      haulingWeightKg: round2(g.haulingWeightKg),
+      priceExVat: round2(g.priceExVat),
+      priceIncVat: round2(g.priceIncVat),
+      costPerPalletExVat: g.palCostPallets > 0 ? round2(g.palCostPrice / g.palCostPallets) : null,
+      costPerKgExVat: g.kgCostWeight > 0 ? round4(g.kgCostPrice / g.kgCostWeight) : null,
+      palCostedRows: g.palCostedRows,
+      kgCostedRows: g.kgCostedRows,
+      flaggedShipments: g.flaggedShipments,
+      flagRate: g.shipments > 0 ? round4(g.flaggedShipments / g.shipments) : 0,
+      missingWeightShipments: g.missingWeightShipments,
+      missingTotalShipments: g.missingTotalShipments,
+      missingFieldRate: g.shipments > 0 ? round4(g.missingFieldShipments / g.shipments) : 0,
+    };
+  });
+
+  list.sort(function (a, b) {
+    if (b.shipments !== a.shipments) return b.shipments - a.shipments;
+    if (b.priceExVat !== a.priceExVat) return b.priceExVat - a.priceExVat;
+    return a.supplier.localeCompare(b.supplier);
+  });
+  return list;
+}
+
+var byCompany = buildQualityBreakdown('company', 'Internal / unspecified');
+var byBookedAt = buildQualityBreakdown('bookedAt', 'Unidentified carrier');
+var byHaulageContractor = buildQualityBreakdown('haulageContractor', 'Unidentified hauler');
+
+// ---------------------------------------------------------------------------
+// Flags (flagsByDocument, flagsByCode)
+// ---------------------------------------------------------------------------
+var shipmentsByDocId = Object.create(null);
+for (var sbi = 0; sbi < activeTransportShipments.length; sbi++) {
+  var sb = activeTransportShipments[sbi];
+  var sDocId = sb.documentId || '';
+  if (!shipmentsByDocId[sDocId]) shipmentsByDocId[sDocId] = [];
+  shipmentsByDocId[sDocId].push(sb);
+}
+
+var flagsByDocument = [];
+var flagCodeMap = Object.create(null);
+var nonDupDocIds = Object.create(null);
+
+function recordFlag(f, docKey) {
+  if (!f || !f.code) return;
+  var code = String(f.code);
+  if (!flagCodeMap[code]) {
+    flagCodeMap[code] = {
+      code: code,
+      severity: f.severity || 'warning',
+      count: 0,
+      docSet: {},
+      sampleMessage: f.message || '',
+    };
+  }
+  var entry = flagCodeMap[code];
+  entry.count++;
+  if (f.severity === 'error') entry.severity = 'error';
+  if (!entry.sampleMessage && f.message) entry.sampleMessage = f.message;
+  if (docKey) entry.docSet[docKey] = true;
+}
+
+for (var fdi = 0; fdi < nonDupDocs.length; fdi++) {
+  var nd = nonDupDocs[fdi];
+  var ndId = nd.documentId || nd.sourceFile || ('doc-' + fdi);
+  if (nd.documentId) nonDupDocIds[nd.documentId] = true;
+
+  var docFlags = parseFlags(nd.flags_object);
+  if (docFlags.length === 0 && nd.documentId && shipmentsByDocId[nd.documentId]) {
+    var childShips = shipmentsByDocId[nd.documentId];
+    for (var csi = 0; csi < childShips.length; csi++) {
+      var cFlags = parseFlags(childShips[csi].flags_object);
+      for (var cfi = 0; cfi < cFlags.length; cfi++) {
+        docFlags.push(cFlags[cfi]);
+      }
+    }
+  }
+
+  for (var dfi = 0; dfi < docFlags.length; dfi++) {
+    recordFlag(docFlags[dfi], ndId);
+  }
+
+  if (docFlags.length > 0) {
+    flagsByDocument.push({
+      documentId: nd.documentId || null,
+      invoiceNumber: nd.invoiceNumber || null,
+      sourceFile: nd.sourceFile || null,
+      status: nd.status || null,
+      flagCount: docFlags.length,
+      flags: docFlags,
+    });
+  }
+}
+
+// Fallback: include flags on orphan shipments whose documentId is not in nonDupDocs
+for (var osi = 0; osi < activeTransportShipments.length; osi++) {
+  var os = activeTransportShipments[osi];
+  if (os.documentId && nonDupDocIds[os.documentId]) continue;
+  var osFlags = parseFlags(os.flags_object);
+  for (var ofi = 0; ofi < osFlags.length; ofi++) {
+    recordFlag(osFlags[ofi], os.documentId || os.shipmentKey || 'orphan');
+  }
+}
+
+flagsByDocument.sort(function (a, b) {
+  return b.flagCount - a.flagCount;
+});
+
+var flagsByCode = Object.keys(flagCodeMap).map(function (k) {
+  var e = flagCodeMap[k];
+  return {
+    code: e.code,
+    severity: e.severity,
+    count: e.count,
+    documents: Object.keys(e.docSet).length,
+    sampleMessage: e.sampleMessage,
+  };
+});
+flagsByCode.sort(function (a, b) {
+  if (a.severity !== b.severity) return a.severity === 'error' ? -1 : 1;
+  if (b.count !== a.count) return b.count - a.count;
+  return a.code.localeCompare(b.code);
+});
+
+// ---------------------------------------------------------------------------
+// Energy Bills (Slice 5 - separate from transport KPIs)
+// ---------------------------------------------------------------------------
+var energyTotalKwh = 0;
+var energyTotalExVat = 0;
+var energyTotalIncVat = 0;
+var energyItems = [];
+
+function firstNum() {
+  for (var i = 0; i < arguments.length; i++) {
+    var n = numOrNull(arguments[i]);
+    if (n !== null) return n;
+  }
+  return null;
+}
+
+for (var ei = 0; ei < energyDocs.length; ei++) {
+  var ed = energyDocs[ei];
+  var rawEx = parseObj(ed.rawExtraction_object);
+  var kwh = firstNum(rawEx.totalKwh, rawEx.kwh, rawEx.kWh, rawEx.consumptionKwh);
+  var exVatVal = firstNum(ed.printedTotalExVat, rawEx.amountExVat, rawEx.printedTotalExVat);
+  var incVatVal = firstNum(ed.printedTotalIncVat, rawEx.amountIncVat, rawEx.printedTotalIncVat);
+
+  if (kwh !== null) energyTotalKwh += kwh;
+  if (exVatVal !== null) energyTotalExVat += exVatVal;
+  if (incVatVal !== null) energyTotalIncVat += incVatVal;
+
+  energyItems.push({
+    documentId: ed.documentId || null,
+    invoiceNumber: ed.invoiceNumber || rawEx.invoiceNumber || null,
+    invoiceDate: fmtDate(ed.invoiceDate || rawEx.invoiceDate) || null,
+    supplier: ed.issuer || rawEx.supplier || null,
+    meterPoint: rawEx.meterPoint || null,
+    periodStart: fmtDate(rawEx.periodStart) || null,
+    periodEnd: fmtDate(rawEx.periodEnd) || null,
+    kwh: kwh !== null ? round2(kwh) : null,
+    priceExVat: exVatVal !== null ? round2(exVatVal) : null,
+    priceIncVat: incVatVal !== null ? round2(incVatVal) : null,
+    status: ed.status || null,
+  });
+}
+
+var energy = {
+  documents: energyDocs.length,
+  totalKwh: round2(energyTotalKwh),
+  totalExVat: round2(energyTotalExVat),
+  totalIncVat: round2(energyTotalIncVat),
+  items: energyItems,
+};
+
+// ---------------------------------------------------------------------------
+// Deterministic Plain-Language Insights (Slice 4)
+// ---------------------------------------------------------------------------
+var insights = [];
+
+// 1. Coverage insight per company with missing weights
+for (var ci = 0; ci < byCompany.length; ci++) {
+  var comp = byCompany[ci];
+  if (comp.missingWeightShipments > 0) {
+    insights.push(
+      comp.supplier + ': ' + comp.missingWeightShipments + ' of ' + comp.shipments +
+      ' shipments have no weight; cost per kg covers ' + comp.kgCostedRows +
+      ' of ' + comp.shipments + '.'
+    );
+  }
+}
+
+// 2. Completeness insight per document with missing shipment totals
+for (var dci = 0; dci < activeTransportDocs.length; dci++) {
+  var td = activeTransportDocs[dci];
+  var tdShips = (td.documentId && shipmentsByDocId[td.documentId]) ? shipmentsByDocId[td.documentId] : [];
+  var tdMissingTotal = 0;
+  if (tdShips.length > 0) {
+    for (var tsi = 0; tsi < tdShips.length; tsi++) {
+      if (numOrNull(tdShips[tsi].priceExVat) === null) {
+        tdMissingTotal++;
+      }
+    }
+  } else {
+    var tdFlagsOnly = parseFlags(td.flags_object);
+    for (var tfi = 0; tfi < tdFlagsOnly.length; tfi++) {
+      if (tdFlagsOnly[tfi] && (tdFlagsOnly[tfi].code === 'SHIPMENT_TOTAL_MISSING' || tdFlagsOnly[tfi].code === 'PRICE_MISSING')) {
+        tdMissingTotal++;
+      }
+    }
+  }
+  if (tdMissingTotal > 0) {
+    var docTotalCount = tdShips.length || td.shipmentCount || tdMissingTotal;
+    insights.push(
+      'Invoice ' + (td.invoiceNumber || td.documentId) + ': ' + tdMissingTotal + ' of ' + docTotalCount +
+      ' shipments ' + (tdMissingTotal === 1 ? 'has' : 'have') + ' no total.'
+    );
+  }
+}
+
+// 3. Consistency insight when VAT_MISMATCH or VAT_AMBIGUOUS > 0
+var vatMismatchCount = 0;
+for (var vsi = 0; vsi < activeTransportShipments.length; vsi++) {
+  var vFlags = parseFlags(activeTransportShipments[vsi].flags_object);
+  if (hasFlagCode(vFlags, 'VAT_MISMATCH') || hasFlagCode(vFlags, 'VAT_AMBIGUOUS')) {
+    vatMismatchCount++;
+  }
+}
+if (vatMismatchCount === 0 && activeTransportShipments.length > 0) {
+  for (var vdi = 0; vdi < activeTransportDocs.length; vdi++) {
+    var vdFlags = parseFlags(activeTransportDocs[vdi].flags_object);
+    for (var vfi = 0; vfi < vdFlags.length; vfi++) {
+      if (vdFlags[vfi] && (vdFlags[vfi].code === 'VAT_MISMATCH' || vdFlags[vfi].code === 'VAT_AMBIGUOUS')) {
+        vatMismatchCount++;
+      }
+    }
+  }
+}
+if (vatMismatchCount > 0 && activeTransportShipments.length > 0) {
+  insights.push(
+    vatMismatchCount + ' of ' + activeTransportShipments.length +
+    ' shipments have ambiguous VAT; the headline cost is as printed.'
+  );
+}
+
+// 4. Date outlier insight verified against live shipment dates
+var NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+for (var oi = 0; oi < activeTransportDocs.length; oi++) {
+  var od = activeTransportDocs[oi];
+  var odShips = (od.documentId && shipmentsByDocId[od.documentId]) ? shipmentsByDocId[od.documentId] : [];
+  if (odShips.length > 1) {
+    var datesList = [];
+    for (var dli = 0; dli < odShips.length; dli++) {
+      var fd = fmtDate(odShips[dli].shipmentDate);
+      if (fd) datesList.push(fd);
+    }
+    datesList.sort();
+    if (datesList.length > 1) {
+      var medDate = datesList[Math.floor(datesList.length / 2)];
+      for (var osi2 = 0; osi2 < odShips.length; osi2++) {
+        var oDate = fmtDate(odShips[osi2].shipmentDate);
+        if (!oDate) continue;
+        var diffSigned = (new Date(medDate).getTime() - new Date(oDate).getTime()) / 86400000;
+        var daysDiff = Math.abs(diffSigned);
+        if (daysDiff > 90) {
+          var approxMonths = Math.round(daysDiff / 30.4375);
+          var word = NUMBER_WORDS[approxMonths] || String(approxMonths);
+          var gapPhrase = approxMonths >= 1
+            ? (', ' + word + (approxMonths === 1 ? ' month' : ' months') + (diffSigned > 0 ? ' before the others' : ' after the others'))
+            : (', ' + Math.round(daysDiff) + ' days from the others');
+          insights.push('Invoice ' + (od.invoiceNumber || od.documentId) + ' has a shipment dated ' + oDate + gapPhrase + '.');
+        }
+      }
+    }
+  }
+}
+
+// 5. Cost-over-time insight when >= 2 distinct weeks have >= 2 costed-pallet rows each
+var weekBuckets = Object.create(null);
+for (var wci = 0; wci < activeTransportShipments.length; wci++) {
+  var ws = activeTransportShipments[wci];
+  var wsFlags = parseFlags(ws.flags_object);
+  if (hasFlagCode(wsFlags, 'DATE_CLUSTER_OUTLIER')) continue;
+  var wDate = fmtDate(ws.shipmentDate);
+  var wEx = numOrNull(ws.priceExVat);
+  var wPal = numOrNull(ws.pallets);
+  if (!wDate || wEx === null || wEx <= 0 || wPal === null || wPal <= 0) continue;
+  var wd = new Date(wDate + 'T12:00:00Z');
+  var day = wd.getUTCDay();
+  var diffToMon = (day === 0 ? -6 : 1 - day);
+  wd.setUTCDate(wd.getUTCDate() + diffToMon);
+  var weekKey = wd.toISOString().slice(0, 10);
+  if (!weekBuckets[weekKey]) weekBuckets[weekKey] = { week: weekKey, rows: 0, pallets: 0, price: 0 };
+  weekBuckets[weekKey].rows++;
+  weekBuckets[weekKey].pallets += wPal;
+  weekBuckets[weekKey].price += wEx;
+}
+var eligibleWeeks = Object.keys(weekBuckets).sort().map(function (k) { return weekBuckets[k]; })
+  .filter(function (w) { return w.rows >= 2 && w.pallets > 0; });
+if (eligibleWeeks.length >= 2) {
+  var firstW = eligibleWeeks[0];
+  var lastW = eligibleWeeks[eligibleWeeks.length - 1];
+  var firstRate = round2(firstW.price / firstW.pallets);
+  var lastRate = round2(lastW.price / lastW.pallets);
+  if (firstRate > 0) {
+    var pctDelta = Math.round(((lastRate - firstRate) / firstRate) * 100);
+    var sign = pctDelta > 0 ? '+' : '';
+    insights.push(
+      'Cost over time: weekly cost per pallet moved from ' + fmtDec(firstRate, 2) +
+      ' SEK (week of ' + firstW.week + ') to ' + fmtDec(lastRate, 2) +
+      ' SEK (week of ' + lastW.week + ', ' + sign + pctDelta + '%).'
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Aggregate Object
+// ---------------------------------------------------------------------------
+var aggregate = {
+  generatedAt: new Date().toISOString(),
+  batchId: batchId || null,
+  documents: activeTransportDocs.length,
+  allNonDuplicateDocuments: nonDupDocs.length,
+  duplicateDocuments: duplicateDocuments,
+  failedDocuments: failedDocuments,
+  shipments: activeTransportShipments.length,
+  pallets: totalPallets,
+  haulingWeightKg: totalHaulingWeightKg,
+  grossWeightKg: totalGrossWeightKg,
+  priceExVat: totalPriceExVat,
+  priceIncVat: totalPriceIncVat,
+  costPerPalletExVat: costPerPalletExVat,
+  costPerKgExVat: costPerKgExVat,
+  coverage: coverage,
+  byToCity: byToCity,
+  byFromCity: byFromCity,
+  byCompany: byCompany,
+  byBookedAt: byBookedAt,
+  byHaulageContractor: byHaulageContractor,
+  flagsByCode: flagsByCode,
+  flagsByDocument: flagsByDocument,
+  insights: insights,
+  energy: energy,
+};
+
+// ---------------------------------------------------------------------------
+// CSV Output (16 exact columns, RFC-4180 quoting, formula injection guard)
+// ---------------------------------------------------------------------------
+var CSV_HEADERS = [
+  'Date of shipment',
+  'Company',
+  'From',
+  'To',
+  'Booked at',
+  'Haulage contractor',
+  'No. of pallets',
+  'Hauling weight',
+  'Price excluding VAT',
+  'Price including VAT',
+  'Price per pallet ex VAT',
+  'Price per Hauling KG ex VAT',
+  'Document ID',
+  'Invoice number',
+  'Status',
+  'Flags',
+];
+
+var sortedShipments = activeTransportShipments.slice().sort(function (a, b) {
+  var da = fmtDate(a.shipmentDate);
+  var db = fmtDate(b.shipmentDate);
+  if (da !== db) return da.localeCompare(db);
+  var docA = String(a.documentId || '');
+  var docB = String(b.documentId || '');
+  if (docA !== docB) return docA.localeCompare(docB);
+  return String(a.shipmentId || '').localeCompare(String(b.shipmentId || ''));
+});
+
+var csvLines = [CSV_HEADERS.map(csvCell).join(',')];
+for (var ri = 0; ri < sortedShipments.length; ri++) {
+  var sr = sortedShipments[ri];
+  var parentDoc = sr.documentId ? docMap[sr.documentId] : null;
+  var invNum = sr.invoiceNumber || (parentDoc ? parentDoc.invoiceNumber : '') || '';
+  var sPal = numOrNull(sr.pallets);
+  var sKg = numOrNull(sr.haulingWeightKg);
+  var sEx = numOrNull(sr.priceExVat);
+  var sInc = numOrNull(sr.priceIncVat);
+  var sPerPal = (sEx !== null && sPal !== null && sPal > 0) ? round2(sEx / sPal) : numOrNull(sr.pricePerPalletExVat);
+  var sPerKg = (sEx !== null && sKg !== null && sKg > 0) ? round4(sEx / sKg) : numOrNull(sr.pricePerKgExVat);
+  var srFlags = parseFlags(sr.flags_object);
+  var flagCodes = [];
+  for (var sfi = 0; sfi < srFlags.length; sfi++) {
+    if (srFlags[sfi] && srFlags[sfi].code) flagCodes.push(srFlags[sfi].code);
+  }
+  var rowVals = [
+    sr.shipmentDate ? fmtDate(sr.shipmentDate) : '',
+    sr.company || '',
+    sr.fromCity || '',
+    sr.toCity || '',
+    sr.bookedAt || '',
+    sr.haulageContractor || '',
+    sPal !== null ? sPal : '',
+    sKg !== null ? sKg : '',
+    sEx !== null ? sEx.toFixed(2) : '',
+    sInc !== null ? sInc.toFixed(2) : '',
+    sPerPal !== null ? sPerPal.toFixed(2) : '',
+    sPerKg !== null ? sPerKg.toFixed(4) : '',
+    sr.documentId || '',
+    invNum,
+    sr.status || '',
+    flagCodes.join('; '),
+  ];
+  csvLines.push(rowVals.map(csvCell).join(','));
+}
+var csv = csvLines.join('\\n');
+
+// ---------------------------------------------------------------------------
+// HTML Dashboard Output (self-contained HTML5 + inline CSS)
+// ---------------------------------------------------------------------------
+var batchQuery = batchId ? ('&batchId=' + encodeURIComponent(batchId)) : '';
+var jsonUrl = '?format=json' + batchQuery;
+var csvUrl = '?format=csv' + batchQuery;
+
+function renderKpiCard(label, value, sub) {
+  return '<div class="card"><div class="card-label">' + escHtml(label) + '</div>' +
+    '<div class="card-value">' + escHtml(value) + '</div>' +
+    (sub ? '<div class="card-sub">' + escHtml(sub) + '</div>' : '') + '</div>';
+}
+
+function renderQualityRows(rows) {
+  if (!rows.length) return '<tr><td colspan="9" class="muted">No shipments</td></tr>';
+  var out = [];
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    out.push(
+      '<tr>' +
+      '<td><strong>' + escHtml(r.supplier) + '</strong></td>' +
+      '<td class="num">' + fmtInt(r.documents) + '</td>' +
+      '<td class="num">' + fmtInt(r.shipments) + '</td>' +
+      '<td class="num">' + fmtInt(r.pallets) + '</td>' +
+      '<td class="num">' + fmtInt(r.haulingWeightKg) + '</td>' +
+      '<td class="num">' + fmtDec(r.priceExVat, 2) + '</td>' +
+      '<td class="num">' + (r.costPerPalletExVat !== null ? fmtDec(r.costPerPalletExVat, 2) : '—') + '</td>' +
+      '<td class="num">' + (r.costPerKgExVat !== null ? fmtDec(r.costPerKgExVat, 4) : '—') + '</td>' +
+      '<td class="num">' + fmtPct(r.flagRate) + ' <span class="muted">(' + fmtPct(r.missingFieldRate) + ' miss)</span></td>' +
+      '</tr>'
+    );
+  }
+  return out.join('');
+}
+
+var maxToCityCost = 0;
+for (var mci = 0; mci < byToCity.length; mci++) {
+  if (byToCity[mci].priceExVat > maxToCityCost) maxToCityCost = byToCity[mci].priceExVat;
+}
+
+var toCityHtml = '';
+if (byToCity.length === 0) {
+  toCityHtml = '<tr><td colspan="6" class="muted">No destination data yet</td></tr>';
+} else {
+  var toRows = [];
+  for (var tci = 0; tci < byToCity.length; tci++) {
+    var tc = byToCity[tci];
+    var barPct = maxToCityCost > 0 ? Math.round((tc.priceExVat / maxToCityCost) * 100) : 0;
+    toRows.push(
+      '<tr>' +
+      '<td><strong>' + escHtml(tc.city) + '</strong></td>' +
+      '<td class="num">' + fmtInt(tc.shipments) + '</td>' +
+      '<td class="num">' + fmtInt(tc.pallets) + '</td>' +
+      '<td class="num">' + fmtInt(tc.haulingWeightKg) + '</td>' +
+      '<td class="num">' + fmtDec(tc.priceExVat, 2) + ' SEK</td>' +
+      '<td class="bar-cell"><div class="bar-track"><div class="bar-fill" style="width:' + barPct + '%"></div></div></td>' +
+      '</tr>'
+    );
+  }
+  toCityHtml = toRows.join('');
+}
+
+var fromCityHtml = '';
+if (byFromCity.length === 0) {
+  fromCityHtml = '<tr><td colspan="5" class="muted">No origin data yet</td></tr>';
+} else {
+  var fromRows = [];
+  for (var fci = 0; fci < byFromCity.length; fci++) {
+    var fc = byFromCity[fci];
+    fromRows.push(
+      '<tr>' +
+      '<td><strong>' + escHtml(fc.city) + '</strong></td>' +
+      '<td class="num">' + fmtInt(fc.shipments) + '</td>' +
+      '<td class="num">' + fmtInt(fc.pallets) + '</td>' +
+      '<td class="num">' + fmtInt(fc.haulingWeightKg) + '</td>' +
+      '<td class="num">' + fmtDec(fc.priceExVat, 2) + ' SEK</td>' +
+      '</tr>'
+    );
+  }
+  fromCityHtml = fromRows.join('');
+}
+
+var insightsHtml = '';
+if (insights.length > 0) {
+  var insItems = [];
+  for (var ii = 0; ii < insights.length; ii++) {
+    insItems.push('<li>' + escHtml(insights[ii]) + '</li>');
+  }
+  insightsHtml = '<section class="panel insights-panel"><h2>Key Insights</h2><ul>' + insItems.join('') + '</ul></section>';
+}
+
+var flagsDocHtml = '';
+if (flagsByDocument.length === 0) {
+  flagsDocHtml = '<p class="muted">No flagged documents.</p>';
+} else {
+  var fdBlocks = [];
+  for (var fbi = 0; fbi < flagsByDocument.length; fbi++) {
+    var fd = flagsByDocument[fbi];
+    var fList = [];
+    for (var fli = 0; fli < fd.flags.length; fli++) {
+      var fl = fd.flags[fli];
+      var sevClass = fl.severity === 'error' ? 'badge-error' : 'badge-warn';
+      fList.push('<li><span class="badge ' + sevClass + '">' + escHtml(fl.code) + '</span> ' + escHtml(fl.message) + '</li>');
+    }
+    fdBlocks.push(
+      '<div class="doc-flag-group">' +
+      '<div class="doc-flag-header"><strong>' + escHtml(fd.invoiceNumber || fd.sourceFile || fd.documentId) + '</strong>' +
+      ' <span class="muted">(' + escHtml(fd.sourceFile || '') + ' · ' + escHtml(fd.status || '') + ' · ' + fd.flagCount + ' flags)</span></div>' +
+      '<ul class="flag-list">' + fList.join('') + '</ul>' +
+      '</div>'
+    );
+  }
+  flagsDocHtml = fdBlocks.join('');
+}
+
+var flagsCodeHtml = '';
+if (flagsByCode.length === 0) {
+  flagsCodeHtml = '<tr><td colspan="5" class="muted">No flags recorded</td></tr>';
+} else {
+  var fcRows = [];
+  for (var fki = 0; fki < flagsByCode.length; fki++) {
+    var fk = flagsByCode[fki];
+    var fkBadge = fk.severity === 'error' ? 'badge-error' : 'badge-warn';
+    fcRows.push(
+      '<tr>' +
+      '<td><span class="badge ' + fkBadge + '">' + escHtml(fk.code) + '</span></td>' +
+      '<td>' + escHtml(fk.severity) + '</td>' +
+      '<td class="num">' + fmtInt(fk.count) + '</td>' +
+      '<td class="num">' + fmtInt(fk.documents) + '</td>' +
+      '<td>' + escHtml(fk.sampleMessage) + '</td>' +
+      '</tr>'
+    );
+  }
+  flagsCodeHtml = fcRows.join('');
+}
+
+var energyHtml = '';
+if (energy.documents > 0) {
+  var eRows = [];
+  for (var eii = 0; eii < energy.items.length; eii++) {
+    var eItem = energy.items[eii];
+    eRows.push(
+      '<tr>' +
+      '<td>' + escHtml(eItem.invoiceNumber || eItem.documentId) + '</td>' +
+      '<td>' + escHtml(eItem.supplier || '—') + '</td>' +
+      '<td>' + escHtml(eItem.meterPoint || '—') + '</td>' +
+      '<td>' + escHtml((eItem.periodStart || '—') + ' .. ' + (eItem.periodEnd || '—')) + '</td>' +
+      '<td class="num">' + (eItem.kwh !== null ? fmtDec(eItem.kwh, 2) : '—') + '</td>' +
+      '<td class="num">' + (eItem.priceExVat !== null ? fmtDec(eItem.priceExVat, 2) + ' SEK' : '—') + '</td>' +
+      '<td class="num">' + (eItem.priceIncVat !== null ? fmtDec(eItem.priceIncVat, 2) + ' SEK' : '—') + '</td>' +
+      '</tr>'
+    );
+  }
+  energyHtml = '<section class="panel"><h2>Energy Bills (Separate Document Type)</h2>' +
+    '<div class="kpi-mini"><span><strong>Documents:</strong> ' + fmtInt(energy.documents) + '</span>' +
+    '<span><strong>Total kWh:</strong> ' + fmtDec(energy.totalKwh, 2) + '</span>' +
+    '<span><strong>Total ex VAT:</strong> ' + fmtDec(energy.totalExVat, 2) + ' SEK</span>' +
+    '<span><strong>Total inc VAT:</strong> ' + fmtDec(energy.totalIncVat, 2) + ' SEK</span></div>' +
+    '<table><thead><tr><th>Invoice</th><th>Supplier</th><th>Meter point</th><th>Period</th><th class="num">kWh</th><th class="num">Ex VAT</th><th class="num">Inc VAT</th></tr></thead>' +
+    '<tbody>' + eRows.join('') + '</tbody></table></section>';
+}
+
+var emptyBanner = '';
+if (activeDocs.length === 0 && activeTransportShipments.length === 0) {
+  emptyBanner = '<div class="empty-state"><h3>No active documents yet</h3>' +
+    '<p>Upload a transport invoice through the Matmissionen intake form to populate this dashboard.' +
+    (duplicateDocuments > 0 || failedDocuments > 0 ? (' (Skipped: ' + duplicateDocuments + ' duplicate, ' + failedDocuments + ' failed.)') : '') +
+    '</p></div>';
+}
+
+var docSub = activeTransportShipments.length + ' shipments';
+if (duplicateDocuments > 0 || failedDocuments > 0) {
+  docSub += ' · ' + duplicateDocuments + ' dup, ' + failedDocuments + ' failed excluded';
+}
+
+var html = '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
+  '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+  '<title>Matmissionen — Document Trust &amp; Transport Stats</title>' +
+  '<style>' +
+  'body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;margin:0;background:#f5f7f9;color:#17212b;line-height:1.45}' +
+  '.wrap{max-width:1180px;margin:0 auto;padding:24px 20px 48px}' +
+  '.header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:20px}' +
+  'h1{margin:0;font-size:22px;color:#0f291e}' +
+  '.subtitle{color:#52606d;font-size:13px;margin-top:2px}' +
+  '.actions{display:flex;gap:8px;flex-wrap:wrap}' +
+  '.btn{display:inline-block;padding:7px 12px;border-radius:6px;background:#fff;border:1px solid #cbd2d9;color:#1f2933;text-decoration:none;font-size:13px;font-weight:600}' +
+  '.btn:hover{background:#f0f4f8}' +
+  '.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:12px;margin-bottom:20px}' +
+  '.card{background:#fff;border:1px solid #e4e7eb;border-radius:8px;padding:14px 16px}' +
+  '.card-label{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#616e7c;font-weight:600}' +
+  '.card-value{font-size:24px;font-weight:700;color:#102a43;margin-top:4px}' +
+  '.card-sub{font-size:12px;color:#52606d;margin-top:4px}' +
+  '.panel{background:#fff;border:1px solid #e4e7eb;border-radius:8px;padding:16px 18px;margin-bottom:18px;overflow-x:auto}' +
+  '.panel h2{margin:0 0 12px;font-size:16px;color:#102a43}' +
+  '.insights-panel{border-left:4px solid #2b6cb0;background:#f8fbff}' +
+  '.insights-panel ul{margin:0;padding-left:20px}' +
+  '.insights-panel li{margin-bottom:6px;font-size:14px}' +
+  'table{width:100%;border-collapse:collapse;font-size:13px}' +
+  'th,td{text-align:left;padding:8px 10px;border-bottom:1px solid #eef2f6;vertical-align:top}' +
+  'th{color:#52606d;font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.03em}' +
+  '.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}' +
+  '.muted{color:#616e7c;font-size:12px}' +
+  '.bar-cell{width:180px;vertical-align:middle}' +
+  '.bar-track{height:10px;background:#e4e7eb;border-radius:999px;overflow:hidden}' +
+  '.bar-fill{height:100%;background:#1e6f50;border-radius:999px}' +
+  '.badge{display:inline-block;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:700;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}' +
+  '.badge-error{background:#fee2e2;color:#991b1b}' +
+  '.badge-warn{background:#fef3c7;color:#92400e}' +
+  '.doc-flag-group{margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid #eef2f6}' +
+  '.doc-flag-group:last-child{border-bottom:0;margin-bottom:0;padding-bottom:0}' +
+  '.flag-list{margin:6px 0 0;padding-left:18px;font-size:13px}' +
+  '.flag-list li{margin-bottom:4px}' +
+  '.kpi-mini{display:flex;flex-wrap:wrap;gap:18px;font-size:13px;margin-bottom:10px;color:#334e68}' +
+  '.empty-state{background:#fff;border:1px dashed #cbd2d9;border-radius:8px;padding:28px;text-align:center;margin-bottom:20px}' +
+  '.grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:16px}' +
+  '</style></head><body><div class="wrap">' +
+  '<div class="header"><div><h1>Matmissionen — Document Trust &amp; Transport Dashboard</h1>' +
+  '<div class="subtitle">Deterministic KPIs from canonical Data Tables' + (batchId ? (' · Batch: ' + escHtml(batchId)) : '') + '</div></div>' +
+  '<div class="actions"><a class="btn" href="' + escHtml(jsonUrl) + '">JSON API (?format=json)</a>' +
+  '<a class="btn" href="' + escHtml(csvUrl) + '">Download CSV (?format=csv)</a></div></div>' +
+  emptyBanner +
+  '<div class="cards">' +
+  renderKpiCard('Documents', fmtInt(activeTransportDocs.length), docSub) +
+  renderKpiCard('Shipments', fmtInt(activeTransportShipments.length), coverage.priceRows + ' of ' + coverage.totalRows + ' with price') +
+  renderKpiCard('Pallets', fmtInt(totalPallets), 'All active shipments') +
+  renderKpiCard('Hauling weight', fmtInt(totalHaulingWeightKg) + ' kg', 'Gross: ' + fmtInt(totalGrossWeightKg) + ' kg') +
+  renderKpiCard('Price ex VAT', fmtDec(totalPriceExVat, 2) + ' SEK', 'As printed') +
+  renderKpiCard('Price inc VAT', fmtDec(totalPriceIncVat, 2) + ' SEK', '25% default where unprinted') +
+  renderKpiCard('Cost / pallet', costPerPalletExVat !== null ? fmtDec(costPerPalletExVat, 2) + ' SEK' : '—', coverage.palletCostedRows + '/' + coverage.totalRows + ' rows · ' + fmtInt(coverage.palletCostedPallets) + ' pallets') +
+  renderKpiCard('Cost / hauling kg', costPerKgExVat !== null ? fmtDec(costPerKgExVat, 4) + ' SEK' : '—', coverage.kgCostedRows + '/' + coverage.totalRows + ' rows · ' + fmtInt(coverage.kgCostedWeightKg) + ' kg') +
+  '</div>' +
+  insightsHtml +
+  '<div class="grid-2">' +
+  '<section class="panel"><h2>By Destination City</h2><table><thead><tr><th>To</th><th class="num">Shipments</th><th class="num">Pallets</th><th class="num">Hauling kg</th><th class="num">Ex VAT</th><th>Share</th></tr></thead><tbody>' + toCityHtml + '</tbody></table></section>' +
+  '<section class="panel"><h2>By Origin City</h2><table><thead><tr><th>From</th><th class="num">Shipments</th><th class="num">Pallets</th><th class="num">Hauling kg</th><th class="num">Ex VAT</th></tr></thead><tbody>' + fromCityHtml + '</tbody></table></section>' +
+  '</div>' +
+  '<section class="panel"><h2>Supplier Quality (by Company)</h2><table><thead><tr><th>Company</th><th class="num">Docs</th><th class="num">Shipments</th><th class="num">Pallets</th><th class="num">Hauling kg</th><th class="num">Ex VAT</th><th class="num">Cost/pal</th><th class="num">Cost/kg</th><th class="num">Flag rate</th></tr></thead><tbody>' + renderQualityRows(byCompany) + '</tbody></table></section>' +
+  '<section class="panel"><h2>Carrier Quality (by Booked at)</h2><table><thead><tr><th>Booked at</th><th class="num">Docs</th><th class="num">Shipments</th><th class="num">Pallets</th><th class="num">Hauling kg</th><th class="num">Ex VAT</th><th class="num">Cost/pal</th><th class="num">Cost/kg</th><th class="num">Flag rate</th></tr></thead><tbody>' + renderQualityRows(byBookedAt) + '</tbody></table></section>' +
+  '<section class="panel"><h2>Flags by Document</h2>' + flagsDocHtml + '</section>' +
+  '<section class="panel"><h2>Flags by Code</h2><table><thead><tr><th>Code</th><th>Severity</th><th class="num">Count</th><th class="num">Docs</th><th>Example message</th></tr></thead><tbody>' + flagsCodeHtml + '</tbody></table></section>' +
+  energyHtml +
+  '</div></body></html>';
+
+return [{
+  json: {
+    format: format,
+    batchId: batchId || null,
+    aggregate: aggregate,
+    csv: csv,
+    html: html,
+  },
+}];`,
+    },
+  },
+});
+
+const routeFormat = switchCase({
+  version: 3.2,
+  config: {
+    name: 'Route format',
+    parameters: {
+      mode: 'rules',
+      rules: {
+        values: [
+          {
+            outputKey: 'json',
+            renameOutput: true,
+            conditions: {
+              options: { caseSensitive: false, leftValue: '', typeValidation: 'strict' },
+              conditions: [
+                {
+                  leftValue: expr('{{ $json.format }}'),
+                  operator: { type: 'string', operation: 'equals' },
+                  rightValue: 'json',
+                },
+              ],
+              combinator: 'and',
+            },
+          },
+          {
+            outputKey: 'csv',
+            renameOutput: true,
+            conditions: {
+              options: { caseSensitive: false, leftValue: '', typeValidation: 'strict' },
+              conditions: [
+                {
+                  leftValue: expr('{{ $json.format }}'),
+                  operator: { type: 'string', operation: 'equals' },
+                  rightValue: 'csv',
+                },
+              ],
+              combinator: 'and',
+            },
+          },
+        ],
+      },
+      options: { fallbackOutput: 'extra', renameFallbackOutput: 'html' },
+    },
+  },
+});
+
+const respondJson = node({
+  type: 'n8n-nodes-base.respondToWebhook',
+  version: 1.5,
+  config: {
+    name: 'Respond JSON',
+    parameters: {
+      respondWith: 'json',
+      responseBody: expr('{{ JSON.stringify($json.aggregate) }}'),
+      options: {
+        responseCode: 200,
+        responseHeaders: {
+          entries: [
+            { name: 'Content-Type', value: 'application/json; charset=utf-8' },
+            { name: 'Cache-Control', value: 'no-store' },
+            { name: 'X-Content-Type-Options', value: 'nosniff' },
+          ],
+        },
+      },
+    },
+  },
+});
+
+const respondCsv = node({
+  type: 'n8n-nodes-base.respondToWebhook',
+  version: 1.5,
+  config: {
+    name: 'Respond CSV',
+    parameters: {
+      respondWith: 'text',
+      responseBody: expr('{{ $json.csv }}'),
+      options: {
+        responseCode: 200,
+        responseHeaders: {
+          entries: [
+            { name: 'Content-Type', value: 'text/csv; charset=utf-8' },
+            { name: 'Content-Disposition', value: 'attachment; filename="matmissionen-shipments.csv"' },
+            { name: 'Cache-Control', value: 'no-store' },
+            { name: 'X-Content-Type-Options', value: 'nosniff' },
+          ],
+        },
+      },
+    },
+  },
+});
+
+const respondHtml = node({
+  type: 'n8n-nodes-base.respondToWebhook',
+  version: 1.5,
+  config: {
+    name: 'Respond HTML',
+    parameters: {
+      respondWith: 'text',
+      responseBody: expr('{{ $json.html }}'),
+      options: {
+        responseCode: 200,
+        responseHeaders: {
+          entries: [
+            { name: 'Content-Type', value: 'text/html; charset=utf-8' },
+            { name: 'Cache-Control', value: 'no-store' },
+            { name: 'X-Content-Type-Options', value: 'nosniff' },
+          ],
+        },
+      },
+    },
+  },
+});
+
+export default workflow('matmissionen-stats-dashboard', 'Matmissionen stats dashboard')
+  .add(statsWebhook)
+  .to(readDocuments)
+  .to(readShipments)
+  .to(aggregateStats)
+  .to(
+    routeFormat
+      .onCase(0, respondJson)
+      .onCase(1, respondCsv)
+      .onCase(2, respondHtml),
+  );

@@ -6,6 +6,106 @@ import { workflow, node, trigger, expr, ifElse, switchCase, newCredential } from
 // -> duplicate check -> documents + shipments Data Tables.
 // ---------------------------------------------------------------------------
 
+const DOCUMENTS_SCHEMA = [
+  { id: 'documentId', displayName: 'documentId', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'documentType', displayName: 'documentType', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'sourceFile', displayName: 'sourceFile', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'sourceHash', displayName: 'sourceHash', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'invoiceKey', displayName: 'invoiceKey', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'batchId', displayName: 'batchId', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'issuer', displayName: 'issuer', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'invoiceNumber', displayName: 'invoiceNumber', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'invoiceDate', displayName: 'invoiceDate', required: false, defaultMatch: false, display: true, type: 'date', canBeUsedToMatch: true },
+  { id: 'currency', displayName: 'currency', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'printedTotalExVat', displayName: 'printedTotalExVat', required: false, defaultMatch: false, display: true, type: 'number', canBeUsedToMatch: true },
+  { id: 'printedTotalIncVat', displayName: 'printedTotalIncVat', required: false, defaultMatch: false, display: true, type: 'number', canBeUsedToMatch: true },
+  { id: 'shipmentCount', displayName: 'shipmentCount', required: false, defaultMatch: false, display: true, type: 'number', canBeUsedToMatch: true },
+  { id: 'totalPallets', displayName: 'totalPallets', required: false, defaultMatch: false, display: true, type: 'number', canBeUsedToMatch: true },
+  { id: 'totalHaulingWeightKg', displayName: 'totalHaulingWeightKg', required: false, defaultMatch: false, display: true, type: 'number', canBeUsedToMatch: true },
+  { id: 'confidence', displayName: 'confidence', required: false, defaultMatch: false, display: true, type: 'number', canBeUsedToMatch: true },
+  { id: 'status', displayName: 'status', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'flags_object', displayName: 'flags_object', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'rawExtraction_object', displayName: 'rawExtraction_object', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+];
+
+const DOCUMENTS_VALUE = {
+  documentId: expr('{{ $json.documentId }}'),
+  documentType: expr('{{ $json.documentType }}'),
+  sourceFile: expr('{{ $json.sourceFile }}'),
+  sourceHash: expr('{{ $json.sourceHash }}'),
+  invoiceKey: expr('{{ $json.invoiceKey }}'),
+  batchId: expr('{{ $json.batchId }}'),
+  issuer: expr('{{ $json.issuer }}'),
+  invoiceNumber: expr('{{ $json.invoiceNumber }}'),
+  invoiceDate: expr('{{ $json.invoiceDate ? $json.invoiceDate + "T12:00:00.000Z" : null }}'),
+  currency: expr('{{ $json.currency }}'),
+  printedTotalExVat: expr('{{ $json.printedTotalExVat }}'),
+  printedTotalIncVat: expr('{{ $json.printedTotalIncVat }}'),
+  shipmentCount: expr('{{ $json.shipmentCount }}'),
+  totalPallets: expr('{{ $json.totalPallets }}'),
+  totalHaulingWeightKg: expr('{{ $json.totalHaulingWeightKg }}'),
+  confidence: expr('{{ $json.confidence }}'),
+  status: expr('{{ $json.status }}'),
+  flags_object: expr('{{ $json.flags_object }}'),
+  rawExtraction_object: expr('{{ $json.rawExtraction_object }}'),
+};
+
+const SHIPMENTS_SCHEMA = [
+  { id: 'documentId', displayName: 'documentId', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'shipmentKey', displayName: 'shipmentKey', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'shipmentId', displayName: 'shipmentId', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'shipmentDate', displayName: 'shipmentDate', required: false, defaultMatch: false, display: true, type: 'date', canBeUsedToMatch: true },
+  { id: 'company', displayName: 'company', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'fromCity', displayName: 'fromCity', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'toCity', displayName: 'toCity', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'bookedAt', displayName: 'bookedAt', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'haulageContractor', displayName: 'haulageContractor', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'pallets', displayName: 'pallets', required: false, defaultMatch: false, display: true, type: 'number', canBeUsedToMatch: true },
+  { id: 'grossWeightKg', displayName: 'grossWeightKg', required: false, defaultMatch: false, display: true, type: 'number', canBeUsedToMatch: true },
+  { id: 'haulingWeightKg', displayName: 'haulingWeightKg', required: false, defaultMatch: false, display: true, type: 'number', canBeUsedToMatch: true },
+  { id: 'priceExVat', displayName: 'priceExVat', required: false, defaultMatch: false, display: true, type: 'number', canBeUsedToMatch: true },
+  { id: 'priceIncVat', displayName: 'priceIncVat', required: false, defaultMatch: false, display: true, type: 'number', canBeUsedToMatch: true },
+  { id: 'vatRate', displayName: 'vatRate', required: false, defaultMatch: false, display: true, type: 'number', canBeUsedToMatch: true },
+  { id: 'pricePerPalletExVat', displayName: 'pricePerPalletExVat', required: false, defaultMatch: false, display: true, type: 'number', canBeUsedToMatch: true },
+  { id: 'pricePerKgExVat', displayName: 'pricePerKgExVat', required: false, defaultMatch: false, display: true, type: 'number', canBeUsedToMatch: true },
+  { id: 'reference', displayName: 'reference', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'service', displayName: 'service', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'temperature', displayName: 'temperature', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'volumeM3', displayName: 'volumeM3', required: false, defaultMatch: false, display: true, type: 'number', canBeUsedToMatch: true },
+  { id: 'co2Kg', displayName: 'co2Kg', required: false, defaultMatch: false, display: true, type: 'number', canBeUsedToMatch: true },
+  { id: 'confidence', displayName: 'confidence', required: false, defaultMatch: false, display: true, type: 'number', canBeUsedToMatch: true },
+  { id: 'status', displayName: 'status', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+  { id: 'flags_object', displayName: 'flags_object', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+];
+
+const SHIPMENTS_VALUE = {
+  documentId: expr('{{ $json.documentId }}'),
+  shipmentKey: expr('{{ $json.shipmentKey }}'),
+  shipmentId: expr('{{ $json.shipmentId }}'),
+  shipmentDate: expr('{{ $json.shipmentDate ? $json.shipmentDate + "T12:00:00.000Z" : null }}'),
+  company: expr('{{ $json.company }}'),
+  fromCity: expr('{{ $json.fromCity }}'),
+  toCity: expr('{{ $json.toCity }}'),
+  bookedAt: expr('{{ $json.bookedAt }}'),
+  haulageContractor: expr('{{ $json.haulageContractor }}'),
+  pallets: expr('{{ $json.pallets }}'),
+  grossWeightKg: expr('{{ $json.grossWeightKg }}'),
+  haulingWeightKg: expr('{{ $json.haulingWeightKg }}'),
+  priceExVat: expr('{{ $json.priceExVat }}'),
+  priceIncVat: expr('{{ $json.priceIncVat }}'),
+  vatRate: expr('{{ $json.vatRate }}'),
+  pricePerPalletExVat: expr('{{ $json.pricePerPalletExVat }}'),
+  pricePerKgExVat: expr('{{ $json.pricePerKgExVat }}'),
+  reference: expr('{{ $json.reference }}'),
+  service: expr('{{ $json.service }}'),
+  temperature: expr('{{ $json.temperature }}'),
+  volumeM3: expr('{{ $json.volumeM3 }}'),
+  co2Kg: expr('{{ $json.co2Kg }}'),
+  confidence: expr('{{ $json.confidence }}'),
+  status: expr('{{ $json.status }}'),
+  flags_object: expr('{{ $json.flags_object }}'),
+};
+
 const form = trigger({
   type: 'n8n-nodes-base.formTrigger',
   version: 2.8,
@@ -112,8 +212,7 @@ const promptConfig = node({
       jsCode: `const meta = $('Prepare file').first().json;
 const bin = $('Prepare file').first().binary;
 const row = $input.first().json;
-const ADDENDUM = '\n\nAdditional rules:\n- Company is the customer/ordering party (Kund / Avsändare / Från), not the delivery site. Do not use a delivery-site name (e.g. "Örebro Stadsmission") as company. Use the printed customer (e.g. "Stockholms Stadsmission"). Never invent or combine a city with Stadsmission/Matmissionen/Matcentralen; if no customer/sender is printed, set company null.\n- Ignore colored annotation labels (red "Supplier A"/"Supplier B"/"Supplier C") completely; they are not part of the document and must never populate company, issuer, bookedAt, reference, service, or any other field.';
-if (!row || !row.typeKey) {
+if (!row || !row.typeKey || row.enabled === false) {
   return [{
     json: {
       ...meta,
@@ -130,7 +229,8 @@ if (!row || !row.typeKey) {
 return [{
   json: {
     ...meta,
-    prompt: String(row.prompt || '') + ADDENDUM,
+    configError: '',
+    prompt: String(row.prompt || ''),
     schemaObject: row.schema_object,
     requiredFields: row.requiredFields_object,
     validationRules: row.validationRules_object,
@@ -142,14 +242,36 @@ return [{
   },
 });
 
+const hasConfigError = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Has config error?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [
+          {
+            leftValue: expr('{{ $json.configError || "" }}'),
+            operator: { type: 'string', operation: 'notEmpty' },
+            rightValue: '',
+          },
+        ],
+        combinator: 'and',
+      },
+    },
+  },
+});
+
 const routeMedia = switchCase({
   version: 3.2,
   config: {
     name: 'Route by media type',
     parameters: {
+      mode: 'rules',
       rules: {
         values: [
           {
+            renameOutput: true,
             outputKey: 'image',
             conditions: {
               options: { caseSensitive: false, leftValue: '', typeValidation: 'strict' },
@@ -164,6 +286,7 @@ const routeMedia = switchCase({
             },
           },
           {
+            renameOutput: true,
             outputKey: 'pdf',
             conditions: {
               options: { caseSensitive: false, leftValue: '', typeValidation: 'strict' },
@@ -220,8 +343,8 @@ const cropLeft = node({
     parameters: {
       operation: 'crop',
       dataPropertyName: 'full',
-      width: expr('{{ Math.round($json.size.width * 2 * 0.62) }}'),
-      height: expr('{{ $json.size.height * 2 }}'),
+      width: expr('{{ Math.round($("Image size").first().json.size.width * 2 * 0.62) }}'),
+      height: expr('{{ $("Image size").first().json.size.height * 2 }}'),
       positionX: 0,
       positionY: 0,
       options: { destinationKey: 'left', format: 'png' },
@@ -240,7 +363,7 @@ const buildVisionRequest = node({
       jsCode: `const fullBuffer = await this.helpers.getBinaryDataBuffer(0, 'full');
 const leftBuffer = await this.helpers.getBinaryDataBuffer(0, 'left');
 const meta = $('Prompt config').first().json;
-const prompt = String(meta.prompt || '') + '\n\nThe two images show the same document: the first is the full page, the second is a zoomed left-column crop. Use the crop to resolve small text.';
+const prompt = String(meta.prompt || '') + '\\n\\nThe two images show the same document: the first is the full page, the second is a zoomed left-column crop. Use the crop to resolve small text.';
 const body = {
   model: 'deepseek-v4.1-flash-1017',
   messages: [{
@@ -266,11 +389,14 @@ const analyzeDeepSeek = node({
   version: 4.5,
   config: {
     name: 'Analyze with DeepSeek',
+    onError: 'continueRegularOutput',
+    retryOnFail: true,
+    maxTries: 2,
     parameters: {
       method: 'POST',
       url: 'https://chat-ai.academiccloud.de/v1/chat/completions',
       authentication: 'genericCredentialType',
-      genericAuthType: 'httpTemplatedCustomAuth',
+      genericAuthType: 'httpBearerAuth',
       sendHeaders: true,
       specifyHeaders: 'keypair',
       headerParameters: {
@@ -281,12 +407,13 @@ const analyzeDeepSeek = node({
       specifyBody: 'json',
       jsonBody: expr('{{ $json.requestBody }}'),
       options: {
+        timeout: 120000,
         response: {
           response: { responseFormat: 'json' },
         },
       },
     },
-    credentials: { httpTemplatedCustomAuth: newCredential('Academic Cloud') },
+    credentials: { httpBearerAuth: newCredential('Academic Cloud') },
   },
 });
 
@@ -295,6 +422,9 @@ const analyzePdf = node({
   version: 1,
   config: {
     name: 'Analyze PDF',
+    onError: 'continueRegularOutput',
+    retryOnFail: true,
+    maxTries: 2,
     parameters: {
       resource: 'document',
       operation: 'analyze',
@@ -306,9 +436,30 @@ const analyzePdf = node({
         value: 'claude-sonnet-5',
         cachedResultName: 'Claude Sonnet 5',
       },
-      text: expr('{{ $json.prompt }}'),
+      text: expr('{{ $("Prompt config").first().json.prompt }}'),
       simplify: true,
       options: { maxTokens: 8192 },
+    },
+  },
+});
+
+const unsupportedMedia = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Unsupported media',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const meta = $('Prompt config').first().json;
+return [{
+  json: {
+    meta,
+    extraction: null,
+    parseError: 'Unsupported file media type: ' + (meta.mimeType || 'unknown'),
+    rawText: '',
+  },
+}];`,
     },
   },
 });
@@ -321,16 +472,23 @@ const parseExtraction = node({
     parameters: {
       mode: 'runOnceForEachItem',
       language: 'javaScript',
-      jsCode: `const raw =
+      jsCode: `const meta = $('Prompt config').first().json;
+if ($json.error) {
+  const errMsg = typeof $json.error === 'string' ? $json.error : ($json.error.message || JSON.stringify($json.error));
+  return { json: { meta, extraction: null, parseError: 'Vision extraction failed: ' + errMsg, rawText: JSON.stringify($json).slice(0, 1000) } };
+}
+const contentArr = Array.isArray($json.content) ? $json.content : [];
+const textBlock = contentArr.find(c => c && c.type === 'text' && c.text) || contentArr[0];
+const raw =
   ($json.choices && $json.choices[0] && $json.choices[0].message && $json.choices[0].message.content) ||
-  ($json.content && $json.content[0] && $json.content[0].text) ||
+  (textBlock && textBlock.text) ||
+  $json.text ||
   '';
 let text = String(raw).trim();
 text = text.replace(/^\\x60{3}(?:json)?\\s*/i, '').replace(/\\x60{3}\\s*$/, '').trim();
 const start = text.indexOf('{');
 const end = text.lastIndexOf('}');
 if (start !== -1 && end > start) text = text.slice(start, end + 1);
-const meta = $('Prompt config').first().json;
 let extraction = null;
 let parseError = null;
 if (!text) {
@@ -352,14 +510,20 @@ const validate = node({
       mode: 'runOnceForAllItems',
       language: 'javaScript',
       jsCode: `const input = $input.first().json;
-const meta = input.meta || {};
+const meta = input.meta || input;
 const extraction = input.extraction || {};
 const parseError = input.parseError || null;
 
 const num = (v) => {
   if (typeof v === 'number' && isFinite(v)) return v;
   if (typeof v === 'string' && v.trim() !== '') {
-    const n = Number(v.replace(/\\s/g, '').replace(',', '.'));
+    let s = v.replace(/\\b(SEK|KR)\\b/gi, '').replace(/[\\s\\u00A0]/g, '');
+    if (/,\\d{1,2}$/.test(s)) {
+      s = s.replace(/\\./g, '').replace(',', '.');
+    } else {
+      s = s.replace(/,/g, '');
+    }
+    const n = Number(s);
     if (isFinite(n)) return n;
   }
   return null;
@@ -368,7 +532,12 @@ const numOrNull = (v) => { const n = num(v); return n === null ? null : n; };
 const normCity = (v) => {
   if (!v) return null;
   let s = String(v).split('/')[0].trim();
-  s = s.replace(/\\s+(Stadsmission|Matmissionen|Matcentralen).*$/i, '').trim();
+  s = s.replace(/^(Matmissionen|Matmission|Matcentralen|Stockholms Stadsmission)\\s+/i, '').trim();
+  s = s.replace(/\\s+(Stadsmissionen|Stadsmission|Matmissionen|Matmission|Matcentralen).*$/i, '').trim();
+  if (/^trollhättans$/i.test(s)) s = 'Trollhättan';
+  if (s && s === s.toUpperCase()) {
+    s = s.split(/([\\s-]+)/).map(p => (/^[A-ZÅÄÖ]+$/.test(p) ? p.charAt(0).toUpperCase() + p.slice(1).toLowerCase() : p)).join('');
+  }
   return s || null;
 };
 const normDate = (v) => {
@@ -376,18 +545,24 @@ const normDate = (v) => {
   const s = String(v).trim();
   if (/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) return s;
   if (/^\\d{6}$/.test(s)) return '20' + s.slice(0, 2) + '-' + s.slice(2, 4) + '-' + s.slice(4, 6);
+  const dmy = s.match(/^(\\d{1,2})[./-](\\d{1,2})[./-](\\d{4})$/);
+  if (dmy) return dmy[3] + '-' + dmy[2].padStart(2, '0') + '-' + dmy[1].padStart(2, '0');
   return null;
 };
 const fromRef = (ref) => {
   if (!ref) return null;
   const m = String(ref).match(/Mm\\s+([^\\s,]+)/i);
-  return m ? normCity(m[1]) : null;
+  if (!m) return null;
+  const c = normCity(m[1]);
+  return (c && !/^\\d+$/.test(c)) ? c : null;
 };
-const cityNoise = new Set(['MATCENTRALEN', 'MATMISSIONEN', 'MATMISSION', 'LOM', 'AB', 'STADSMISSION', 'SVERIGE', 'SUPPLIER', 'HAULER', 'TRANSPORT', 'LOGISTIK', 'KUND', 'AVSANDARE', 'MOTTAGARE', 'FRAN', 'TILL', 'OCH']);
+const cityNoise = new Set(['MATCENTRALEN', 'MATMISSIONEN', 'MATMISSION', 'LOM', 'AB', 'STADSMISSION', 'STADSMISSIONEN', 'STOCKHOLMS', 'SVERIGE', 'SUPPLIER', 'HAULER', 'TRANSPORT', 'LOGISTIK', 'KUND', 'AVSANDARE', 'AVSÄNDARE', 'MOTTAGARE', 'FRAN', 'FRÅN', 'TILL', 'OCH', 'FRAKT', 'PALL']);
 const cityFromEvidence = (ev) => {
   if (!ev || !ev.fromTo) return null;
-  const parts = String(ev.fromTo).split('/');
-  if (parts.length < 2) return null;
+  const raw = String(ev.fromTo).trim();
+  if (/^frakt\\b/i.test(raw)) return null;
+  const parts = raw.split('/');
+  if (parts.length < 2 || !parts[0].trim() || !parts[1].trim()) return null;
   const tokens = parts[0].toUpperCase().replace(/[^A-ZÅÄÖ0-9 -]/g, ' ').split(/\\s+/).filter(Boolean);
   const candidates = tokens.filter(t => !cityNoise.has(t) && t.length >= 4 && !/^\\d+$/.test(t));
   return candidates.length ? candidates[candidates.length - 1] : null;
@@ -398,25 +573,99 @@ const flag = (arr, code, severity, field, message, evidence) => {
   arr.push({ code, severity, field: field || null, message, evidence: evidence || null });
 };
 
+const REVIEW_CODES = new Set([
+  'VAT_MISMATCH',
+  'UNIT_MISMATCH',
+  'WEIGHT_MISSING',
+  'DATE_CLUSTER_OUTLIER',
+  'LOW_CONFIDENCE',
+  'EXTRACTION_PARSE_FAILED',
+  'INVOICE_NUMBER_MISSING',
+  'SHIPMENT_TOTAL_MISSING',
+  'LINE_SUM_MISMATCH',
+  'ZERO_OR_NEGATIVE',
+  'UNKNOWN_DOCUMENT_TYPE',
+  'CURRENCY_MISMATCH',
+]);
+const needsReview = (flags) => flags.some(f => f.severity === 'error' || REVIEW_CODES.has(f.code));
+
+let rules = {};
+try {
+  rules = typeof meta.validationRules === 'string'
+    ? JSON.parse(meta.validationRules || '{}')
+    : (meta.validationRules || {});
+} catch (e) {
+  rules = {};
+}
+const defaultVatRate = numOrNull(rules.defaultVatRate) ?? 0.25;
+const maxPricePerKg = numOrNull(rules.maxPricePerKg) ?? 10;
+const minPricePerKg = numOrNull(rules.minPricePerKg) ?? 0.1;
+const maxPricePerPallet = numOrNull(rules.maxPricePerPallet) ?? 5000;
+const minPricePerPallet = numOrNull(rules.minPricePerPallet) ?? 50;
+const maxWeightPerPallet = numOrNull(rules.maxWeightPerPallet) ?? 2000;
+const minWeightPerPallet = numOrNull(rules.minWeightPerPallet) ?? 50;
+const dateOutlierDays = numOrNull(rules.dateOutlierDays) ?? 90;
+const confidenceThreshold = numOrNull(rules.confidenceThreshold) ?? 0.7;
+
 const sourceHash = meta.sourceHash || 'unknown';
 const documentId = sourceHash.slice(0, 16);
-const invoiceNumber = extraction.invoiceNumber || null;
-const issuer = extraction.issuer || null;
-const invoiceKey = (issuer || 'unknown') + '|' + (invoiceNumber || sourceHash);
-const documentType = meta.documentType || 'transport_invoice';
-const documentConfidence = numOrNull(extraction.documentConfidence);
+const documentType = meta.documentType || extraction.documentType || 'transport_invoice';
+
+if (meta.configError === 'UNKNOWN_DOCUMENT_TYPE') {
+  const flags = [];
+  flag(flags, 'UNKNOWN_DOCUMENT_TYPE', 'error', 'documentType',
+    'Unknown or unconfigured document type "' + (meta.documentType || 'unknown') + '" for ' + (meta.sourceFile || 'the document') + '.',
+    meta.documentType || null);
+  return [{ json: {
+    documentRow: {
+      documentId,
+      documentType: meta.documentType || 'unknown',
+      sourceFile: meta.sourceFile || null,
+      sourceHash,
+      invoiceKey: 'unknown|' + sourceHash,
+      batchId: meta.batchId || null,
+      issuer: null,
+      invoiceNumber: null,
+      invoiceDate: null,
+      currency: null,
+      printedTotalExVat: null,
+      printedTotalIncVat: null,
+      shipmentCount: 0,
+      totalPallets: 0,
+      totalHaulingWeightKg: 0,
+      confidence: 0,
+      status: 'failed',
+      flags_object: JSON.stringify(flags),
+      rawExtraction_object: JSON.stringify({ configError: meta.configError, documentType: meta.documentType || null }),
+    },
+    shipmentRows: [],
+  } }];
+}
 
 if (parseError) {
   const flags = [];
   flag(flags, 'EXTRACTION_PARSE_FAILED', 'error', 'document',
-    'Could not parse the extraction for ' + (meta.sourceFile || 'the document') + '. The model returned text that is not valid JSON.',
-    String(input.rawText || '').slice(0, 500));
+    'Could not process extraction for ' + (meta.sourceFile || 'the document') + ': ' + parseError,
+    String(input.rawText || parseError || '').slice(0, 500));
   return [{ json: {
     documentRow: {
-      documentId, documentType, sourceFile: meta.sourceFile || null, sourceHash, invoiceKey,
-      batchId: meta.batchId || null, issuer: null, invoiceNumber: null, invoiceDate: null, currency: null,
-      printedTotalExVat: null, printedTotalIncVat: null, shipmentCount: 0, totalPallets: null,
-      totalHaulingWeightKg: null, confidence: 0, status: 'failed',
+      documentId,
+      documentType,
+      sourceFile: meta.sourceFile || null,
+      sourceHash,
+      invoiceKey: 'unknown|' + sourceHash,
+      batchId: meta.batchId || null,
+      issuer: null,
+      invoiceNumber: null,
+      invoiceDate: null,
+      currency: null,
+      printedTotalExVat: null,
+      printedTotalIncVat: null,
+      shipmentCount: 0,
+      totalPallets: 0,
+      totalHaulingWeightKg: 0,
+      confidence: 0,
+      status: 'failed',
       flags_object: JSON.stringify(flags),
       rawExtraction_object: JSON.stringify({ parseError, rawText: input.rawText || '' }),
     },
@@ -424,72 +673,221 @@ if (parseError) {
   } }];
 }
 
+const documentConfidence = numOrNull(extraction.documentConfidence);
+const lowConfidence = documentConfidence !== null && documentConfidence < confidenceThreshold;
+
+if (documentType === 'energy_bill') {
+  const issuer = extraction.issuer || extraction.supplier || null;
+  const invoiceNumber = extraction.invoiceNumber || null;
+  const invoiceDate = normDate(extraction.invoiceDate);
+  const currency = extraction.currency ? String(extraction.currency).trim().toUpperCase() : null;
+  const printedTotalExVat = numOrNull(extraction.printedTotalExVat ?? extraction.amountExVat);
+  const printedTotalIncVat = numOrNull(extraction.printedTotalIncVat ?? extraction.amountIncVat);
+  const kwh = numOrNull(extraction.kwh ?? extraction.kWh);
+  const invoiceKey = (issuer || 'unknown') + '|' + (invoiceNumber || sourceHash);
+  const docFlags = [];
+
+  if (!invoiceNumber) flag(docFlags, 'INVOICE_NUMBER_MISSING', 'error', 'invoiceNumber',
+    'The invoice number is missing from ' + (meta.sourceFile || 'the energy bill') + '.', null);
+  if (!invoiceDate) flag(docFlags, 'INVOICE_DATE_MISSING', 'warning', 'invoiceDate',
+    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' has no invoice date printed.', null);
+  if (!issuer) flag(docFlags, 'ISSUER_NOT_FOUND', 'warning', 'issuer',
+    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ': the supplier/issuer is not printed.', null);
+  if (printedTotalExVat === null && printedTotalIncVat === null) flag(docFlags, 'INVOICE_TOTAL_MISSING', 'warning', 'printedTotalExVat',
+    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' has no invoice total printed.', null);
+  if (currency && currency !== 'SEK') flag(docFlags, 'CURRENCY_MISMATCH', 'error', 'currency',
+    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' uses currency ' + currency + ', expected SEK.', currency);
+  if (kwh === null) flag(docFlags, 'KWH_MISSING', 'error', 'kwh',
+    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' has no kWh consumption printed.', null);
+  if (kwh !== null && kwh <= 0) flag(docFlags, 'ZERO_OR_NEGATIVE', 'error', 'kwh',
+    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' has non-positive kWh (' + kwh + ').', null);
+  if (printedTotalExVat !== null && printedTotalExVat <= 0) flag(docFlags, 'ZERO_OR_NEGATIVE', 'error', 'printedTotalExVat',
+    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' has non-positive ex-VAT amount (' + printedTotalExVat + ').', null);
+  if (printedTotalIncVat !== null && printedTotalIncVat <= 0) flag(docFlags, 'ZERO_OR_NEGATIVE', 'error', 'printedTotalIncVat',
+    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' has non-positive inc-VAT amount (' + printedTotalIncVat + ').', null);
+  if (lowConfidence) flag(docFlags, 'LOW_CONFIDENCE', 'warning', 'confidence',
+    'Energy bill ' + (invoiceNumber || meta.sourceFile || '') + ' extraction confidence (' + documentConfidence + ') is below threshold ' + confidenceThreshold + '.', null);
+
+  return [{ json: {
+    documentRow: {
+      documentId,
+      documentType,
+      sourceFile: meta.sourceFile || null,
+      sourceHash,
+      invoiceKey,
+      batchId: meta.batchId || null,
+      issuer,
+      invoiceNumber,
+      invoiceDate,
+      currency,
+      printedTotalExVat,
+      printedTotalIncVat,
+      shipmentCount: 0,
+      totalPallets: 0,
+      totalHaulingWeightKg: 0,
+      confidence: documentConfidence,
+      status: (needsReview(docFlags) || lowConfidence) ? 'needs_review' : 'accepted',
+      flags_object: JSON.stringify(docFlags),
+      rawExtraction_object: JSON.stringify(extraction),
+    },
+    shipmentRows: [],
+  } }];
+}
+
+const invoiceNumber = extraction.invoiceNumber || null;
+const issuer = extraction.issuer || null;
+const invoiceDate = normDate(extraction.invoiceDate);
+const currency = extraction.currency ? String(extraction.currency).trim().toUpperCase() : null;
+const printedTotalExVat = numOrNull(extraction.printedTotalExVat);
+const printedTotalIncVat = numOrNull(extraction.printedTotalIncVat);
+const docVatRate = numOrNull(extraction.vatRate);
+const invoiceKey = (issuer || 'unknown') + '|' + (invoiceNumber || sourceHash);
+
 const docFlags = [];
 if (!invoiceNumber) flag(docFlags, 'INVOICE_NUMBER_MISSING', 'error', 'invoiceNumber',
   'The invoice number is missing from ' + (meta.sourceFile || 'the document') + '.', null);
-if (!extraction.invoiceDate) flag(docFlags, 'INVOICE_DATE_MISSING', 'warning', 'invoiceDate',
+if (!invoiceDate) flag(docFlags, 'INVOICE_DATE_MISSING', 'warning', 'invoiceDate',
   'Invoice ' + (invoiceNumber || meta.sourceFile || '') + ' has no invoice date printed.', null);
 if (!issuer) flag(docFlags, 'ISSUER_NOT_FOUND', 'warning', 'issuer',
   'Invoice ' + (invoiceNumber || meta.sourceFile || '') + ': the issuer/carrier is not printed, so Booked at cannot be filled.', null);
-if (extraction.printedTotalExVat == null && extraction.printedTotalIncVat == null) flag(docFlags, 'INVOICE_TOTAL_MISSING', 'warning', 'printedTotalExVat',
+if (printedTotalExVat === null && printedTotalIncVat === null) flag(docFlags, 'INVOICE_TOTAL_MISSING', 'warning', 'printedTotalExVat',
   'Invoice ' + (invoiceNumber || meta.sourceFile || '') + ' has no invoice-level total printed.', null);
+if (currency && currency !== 'SEK') flag(docFlags, 'CURRENCY_MISMATCH', 'error', 'currency',
+  'Invoice ' + (invoiceNumber || meta.sourceFile || '') + ' uses currency ' + currency + ', expected SEK.', currency);
+if (lowConfidence) flag(docFlags, 'LOW_CONFIDENCE', 'warning', 'confidence',
+  'Invoice ' + (invoiceNumber || meta.sourceFile || '') + ' extraction confidence (' + documentConfidence + ') is below threshold ' + confidenceThreshold + '.', null);
 
 const rawShipments = Array.isArray(extraction.shipments) ? extraction.shipments : [];
 const shipmentRows = rawShipments.map((s, idx) => {
   const sFlags = [];
   const shipmentId = s.shipmentId || null;
   const shipmentDate = normDate(s.shipmentDate);
+  const rawCompany = s.company ? String(s.company).trim() : null;
+  const company = (rawCompany && /matmission|stadsmission|matcentralen/i.test(rawCompany)) ? null : rawCompany;
   let fromCity = normCity(s.fromCity) || fromRef(s.reference);
   const toCity = normCity(s.toCity);
+  if (
+    s.fromCitySource === 'explicit' &&
+    fromCity &&
+    toCity &&
+    fromCity.toLowerCase() === toCity.toLowerCase() &&
+    s.evidence &&
+    s.evidence.fromTo &&
+    /^frakt\\b/i.test(String(s.evidence.fromTo).trim()) &&
+    !fromRef(s.reference)
+  ) {
+    fromCity = null;
+  }
   const evidenceCity = cityFromEvidence(s.evidence);
-  if (evidenceCity && fromCity && String(normCity(fromCity)).toUpperCase() !== evidenceCity) {
+  if (
+    evidenceCity &&
+    fromCity &&
+    String(normCity(fromCity)).toUpperCase() !== evidenceCity &&
+    evidenceCity !== String(toCity || '').toUpperCase() &&
+    (!rawCompany || evidenceCity !== rawCompany.toUpperCase())
+  ) {
     const candidate = titleCity(evidenceCity);
     flag(sFlags, 'FROM_CITY_CORRECTED_FROM_EVIDENCE', 'warning', 'fromCity',
       'Shipment ' + (idx + 1) + ': extracted origin "' + fromCity + '" contradicts the printed evidence "' + s.evidence.fromTo + '"; using "' + candidate + '".', s.evidence.fromTo);
     fromCity = candidate;
   }
-  const company = s.company || null;
-  const bookedAt = s.bookedAt || null;
+  const bookedAt = s.bookedAt || issuer || null;
   const haulageContractor = s.haulageContractor || null;
   const pallets = numOrNull(s.pallets);
+  const unit = s.unit ? String(s.unit).trim() : null;
   const grossWeightKg = numOrNull(s.grossWeightKg);
   const haulingWeightKg = numOrNull(s.haulingWeightKg);
   const printedTotal = numOrNull(s.printedTotal);
+  const pricePrinted = numOrNull(s.pricePrinted);
   const priceBasis = s.priceBasis || 'unknown';
-  let priceExVat = numOrNull(s.priceExVat);
-  let priceIncVat = numOrNull(s.priceIncVat);
-  let vatRate = numOrNull(s.vatRate);
+
+  const printedVatRateRaw = numOrNull(s.vatRate) ?? docVatRate;
+  let vatRate = printedVatRateRaw;
+  let vatAssumed = false;
   if (vatRate !== null && vatRate > 1) vatRate = vatRate / 100;
-  if (priceExVat === null && priceBasis === 'unknown' && printedTotal !== null) priceExVat = printedTotal;
-  if (priceExVat === null && priceBasis === 'ex_vat' && printedTotal !== null) priceExVat = printedTotal;
-  if (priceIncVat === null && priceExVat !== null && vatRate !== null) priceIncVat = Math.round(priceExVat * (1 + vatRate) * 100) / 100;
-  const pricePerPalletExVat = (priceExVat !== null && pallets) ? Math.round((priceExVat / pallets) * 100) / 100 : null;
-  const pricePerKgExVat = (priceExVat !== null && haulingWeightKg) ? Math.round((priceExVat / haulingWeightKg) * 10000) / 10000 : null;
+  if (vatRate === null) {
+    vatRate = defaultVatRate;
+    vatAssumed = true;
+  }
+
+  let priceExVat = numOrNull(s.priceExVat);
+  if (priceExVat === null && priceBasis === 'inc_vat') {
+    const incSource = numOrNull(s.priceIncVat) ?? printedTotal;
+    if (incSource !== null) priceExVat = Math.round((incSource / (1 + vatRate)) * 100) / 100;
+  }
+  if (priceExVat === null && printedTotal !== null) {
+    priceExVat = printedTotal;
+  }
+
+  const priceIncVat = priceExVat !== null ? Math.round(priceExVat * (1 + vatRate) * 100) / 100 : null;
+  const pricePerPalletExVat = (priceExVat !== null && pallets && pallets > 0) ? Math.round((priceExVat / pallets) * 100) / 100 : null;
+  const pricePerKgExVat = (priceExVat !== null && haulingWeightKg && haulingWeightKg > 0) ? Math.round((priceExVat / haulingWeightKg) * 10000) / 10000 : null;
   const shipmentKey = invoiceKey + '|' + (shipmentId || [shipmentDate, fromCity, toCity, pallets, haulingWeightKg, printedTotal].join('|'));
 
   if (!shipmentDate) flag(sFlags, 'DATE_MISSING', 'warning', 'shipmentDate', 'Shipment ' + (idx + 1) + ' has no shipment date.', null);
-  if (!company) flag(sFlags, 'COMPANY_MISSING', 'warning', 'company', 'Shipment ' + (idx + 1) + ' has no sender/company.', null);
+  if (invoiceDate && shipmentDate && ((new Date(invoiceDate).getTime() - new Date(shipmentDate).getTime()) / 86400000 > 30)) {
+    flag(sFlags, 'DATE_OUT_OF_RANGE', 'warning', 'shipmentDate',
+      'Shipment ' + (idx + 1) + ' is dated ' + shipmentDate + ', more than 30 days before invoice date ' + invoiceDate + '.', null);
+  }
   if (!fromCity) flag(sFlags, 'CITY_MISSING', 'warning', 'fromCity', 'Shipment ' + (idx + 1) + ' (' + (toCity || 'unknown destination') + ') has no origin city; it is not guessed.', null);
   if (!toCity) flag(sFlags, 'CITY_MISSING', 'warning', 'toCity', 'Shipment ' + (idx + 1) + ' has no destination city.', null);
-  if (!pallets) flag(sFlags, 'PALLETS_MISSING', 'error', 'pallets', 'Shipment ' + (idx + 1) + ' has no pallet count.', null);
+  if (pallets === null) flag(sFlags, 'PALLETS_MISSING', 'error', 'pallets', 'Shipment ' + (idx + 1) + ' has no pallet count.', null);
   if (pallets !== null && pallets <= 0) flag(sFlags, 'ZERO_OR_NEGATIVE', 'error', 'pallets', 'Shipment ' + (idx + 1) + ' has a non-positive pallet count.', null);
-  if (haulingWeightKg === null && grossWeightKg === null) flag(sFlags, 'WEIGHT_MISSING', 'warning', 'haulingWeightKg', 'Shipment ' + (idx + 1) + ' has no weight, so cost per kg cannot be calculated.', null);
-  if (priceExVat === null) flag(sFlags, 'PRICE_MISSING', 'error', 'priceExVat', 'Shipment ' + (idx + 1) + ' has no usable price.', null);
-  if (priceBasis === 'ambiguous') flag(sFlags, 'VAT_AMBIGUOUS', 'warning', 'priceExVat', 'Shipment ' + (idx + 1) + ': VAT is shown but the printed total equals the price. It is not clear whether the price includes VAT.', null);
-  if (priceBasis === 'unknown') flag(sFlags, 'VAT_MISSING', 'warning', 'priceExVat', 'Shipment ' + (idx + 1) + ': no VAT information is printed; price including VAT cannot be derived.', null);
+  if (haulingWeightKg !== null && haulingWeightKg <= 0) flag(sFlags, 'ZERO_OR_NEGATIVE', 'error', 'haulingWeightKg', 'Shipment ' + (idx + 1) + ' has a non-positive hauling weight.', null);
+  if (grossWeightKg !== null && grossWeightKg <= 0) flag(sFlags, 'ZERO_OR_NEGATIVE', 'error', 'grossWeightKg', 'Shipment ' + (idx + 1) + ' has a non-positive gross weight.', null);
+  if (priceExVat !== null && priceExVat <= 0) flag(sFlags, 'ZERO_OR_NEGATIVE', 'error', 'priceExVat', 'Shipment ' + (idx + 1) + ' has a non-positive price.', null);
+
+  if (haulingWeightKg === null && grossWeightKg === null) {
+    flag(sFlags, 'WEIGHT_MISSING', 'warning', 'haulingWeightKg', 'Shipment ' + (idx + 1) + ' has no weight, so cost per kg cannot be calculated.', null);
+    if (pallets !== null && pallets > 0 && (String(unit || '').trim().toLowerCase() === 'kg' || (!unit && /\\b1\\s*kg\\b/i.test(String((s.evidence && s.evidence.pallets) || ''))))) {
+      flag(sFlags, 'UNIT_MISMATCH', 'warning', 'unit',
+        'Shipment ' + (idx + 1) + ': pallet line is billed in unit Kg with no weight printed; price is for pallets, not kg.', unit || (s.evidence && s.evidence.pallets) || null);
+    }
+  }
+
+  if (printedTotal === null) {
+    flag(sFlags, 'SHIPMENT_TOTAL_MISSING', 'error', 'printedTotal', 'Shipment ' + (idx + 1) + ': the shipment total is not printed and could not be derived from printed line amounts.', null);
+  } else if (priceExVat === null) {
+    flag(sFlags, 'PRICE_MISSING', 'error', 'priceExVat', 'Shipment ' + (idx + 1) + ' has no usable price.', null);
+  }
+
+  if (vatAssumed) {
+    flag(sFlags, 'VAT_RATE_ASSUMED', 'warning', 'vatRate',
+      'Shipment ' + (idx + 1) + ': no VAT rate is printed; applied default transport VAT rate of ' + Math.round(vatRate * 100) + '%.', null);
+  }
+  if (
+    (priceBasis === 'ambiguous' && (vatRate === null || vatRate > 0)) ||
+    (printedVatRateRaw !== null && vatRate > 0 && printedTotal !== null && priceIncVat !== null && Math.abs(printedTotal - priceIncVat) > 0.05 && (priceBasis !== 'ex_vat' || (s.vatAmount == null && pricePrinted !== null && Math.abs(printedTotal - pricePrinted) <= 0.05)))
+  ) {
+    flag(sFlags, 'VAT_MISMATCH', 'warning', 'priceExVat',
+      'Shipment ' + (idx + 1) + ': VAT rate is printed (' + Math.round(vatRate * 100) + '%) but printed total (' + printedTotal + ') differs from computed inclusive VAT (' + priceIncVat + ').', null);
+  }
+
   if (!bookedAt) flag(sFlags, 'BOOKED_AT_MISSING', 'warning', 'bookedAt', 'Shipment ' + (idx + 1) + ': no carrier/issuer is printed for Booked at.', null);
   if (!haulageContractor) flag(sFlags, 'HAULIER_MISSING', 'warning', 'haulageContractor', 'Shipment ' + (idx + 1) + ': no haulage contractor is printed.', null);
-  if (printedTotal === null) flag(sFlags, 'SHIPMENT_TOTAL_MISSING', 'error', 'printedTotal', 'Shipment ' + (idx + 1) + ': the shipment total is not printed and could not be derived from printed line amounts.', null);
-  if (pricePerKgExVat !== null && (pricePerKgExVat > 10 || pricePerKgExVat < 0.1)) flag(sFlags, 'ODD_VALUE', 'warning', 'pricePerKgExVat', 'Shipment ' + (idx + 1) + ': price per kg is ' + pricePerKgExVat + ' SEK, outside the expected range.', null);
-  if (pricePerPalletExVat !== null && (pricePerPalletExVat > 5000 || pricePerPalletExVat < 50)) flag(sFlags, 'ODD_VALUE', 'warning', 'pricePerPalletExVat', 'Shipment ' + (idx + 1) + ': price per pallet is ' + pricePerPalletExVat + ' SEK, outside the expected range.', null);
-  if (company && String(company).toLowerCase().indexOf('matcentralen') !== -1) flag(sFlags, 'CUSTOMER_MISMATCH', 'warning', 'company', 'Shipment ' + (idx + 1) + ' uses Matcentralen, not Matmissionen. Confirm it belongs to this invoice.', null);
+
+  if (pricePerKgExVat !== null && (pricePerKgExVat > maxPricePerKg || pricePerKgExVat < minPricePerKg)) {
+    flag(sFlags, 'ODD_VALUE', 'warning', 'pricePerKgExVat', 'Shipment ' + (idx + 1) + ': price per kg is ' + pricePerKgExVat + ' SEK, outside the expected range (' + minPricePerKg + '-' + maxPricePerKg + ').', null);
+  }
+  if (pricePerPalletExVat !== null && (pricePerPalletExVat > maxPricePerPallet || pricePerPalletExVat < minPricePerPallet)) {
+    flag(sFlags, 'ODD_VALUE', 'warning', 'pricePerPalletExVat', 'Shipment ' + (idx + 1) + ': price per pallet is ' + pricePerPalletExVat + ' SEK, outside the expected range (' + minPricePerPallet + '-' + maxPricePerPallet + ').', null);
+  }
+  if (haulingWeightKg !== null && pallets && pallets > 0) {
+    const weightPerPallet = Math.round((haulingWeightKg / pallets) * 100) / 100;
+    if (weightPerPallet > maxWeightPerPallet || weightPerPallet < minWeightPerPallet) {
+      flag(sFlags, 'ODD_VALUE', 'warning', 'haulingWeightKg', 'Shipment ' + (idx + 1) + ': weight per pallet is ' + weightPerPallet + ' kg, outside the expected range (' + minWeightPerPallet + '-' + maxWeightPerPallet + ').', null);
+    }
+  }
+  if ((rawCompany && /matcentralen/i.test(rawCompany)) || (s.evidence && s.evidence.fromTo && /matcentralen/i.test(s.evidence.fromTo))) {
+    flag(sFlags, 'CUSTOMER_MISMATCH', 'warning', 'company', 'Shipment ' + (idx + 1) + ' references Matcentralen, not Matmissionen. Confirm it belongs to this invoice.', null);
+  }
 
   return {
     documentId, shipmentKey, shipmentId, shipmentDate, company, fromCity, toCity, bookedAt, haulageContractor,
     pallets, grossWeightKg, haulingWeightKg, priceExVat, priceIncVat, vatRate, pricePerPalletExVat, pricePerKgExVat,
     reference: s.reference || null, service: s.service || null, temperature: s.temperature || null,
     volumeM3: numOrNull(s.volumeM3), co2Kg: numOrNull(s.co2Kg), confidence: numOrNull(s.confidence) || 0,
-    status: sFlags.some(f => f.severity === 'error') ? 'needs_review' : 'accepted',
+    status: needsReview(sFlags) ? 'needs_review' : 'accepted',
     flags: sFlags,
   };
 });
@@ -498,28 +896,33 @@ const dates = shipmentRows.map(s => s.shipmentDate).filter(Boolean).sort();
 const medianDate = dates.length ? dates[Math.floor(dates.length / 2)] : null;
 if (medianDate) {
   for (const s of shipmentRows) {
-    if (s.shipmentDate && daysBetween(s.shipmentDate, medianDate) > 90) {
+    if (s.shipmentDate && daysBetween(s.shipmentDate, medianDate) > dateOutlierDays) {
       flag(s.flags, 'DATE_CLUSTER_OUTLIER', 'warning', 'shipmentDate',
-        'Shipment ' + (s.shipmentId || 'row') + ' is dated ' + s.shipmentDate + ', more than 90 days from the other shipments on this invoice.', null);
+        'Shipment ' + (s.shipmentId || 'row') + ' is dated ' + s.shipmentDate + ', more than ' + dateOutlierDays + ' days from the other shipments on this invoice.', null);
       if (s.status === 'accepted') s.status = 'needs_review';
     }
   }
 }
 
+if (shipmentRows.length > 0 && printedTotalExVat !== null && shipmentRows.every(s => s.priceExVat !== null)) {
+  const sumExVat = Math.round(shipmentRows.reduce((sum, s) => sum + s.priceExVat, 0) * 100) / 100;
+  if (Math.abs(sumExVat - printedTotalExVat) > 0.05) {
+    flag(docFlags, 'LINE_SUM_MISMATCH', 'error', 'printedTotalExVat',
+      'Sum of shipment ex-VAT prices (' + sumExVat + ') differs from printed invoice total (' + printedTotalExVat + ').', null);
+  }
+}
+
 const allFlags = docFlags.concat(...shipmentRows.map(s => s.flags.map(f => ({ ...f, shipmentId: s.shipmentId }))));
-const hasError = allFlags.some(f => f.severity === 'error');
-const hasAmbiguousVat = allFlags.some(f => f.code === 'VAT_AMBIGUOUS');
-const lowConfidence = documentConfidence !== null && documentConfidence < 0.7;
-const status = (hasError || hasAmbiguousVat || lowConfidence) ? 'needs_review' : 'accepted';
+const status = (needsReview(allFlags) || lowConfidence) ? 'needs_review' : 'accepted';
 const totalPallets = shipmentRows.reduce((sum, s) => sum + (s.pallets || 0), 0);
 const totalHaulingWeightKg = shipmentRows.reduce((sum, s) => sum + (s.haulingWeightKg || 0), 0);
 
 const documentRow = {
   documentId, documentType, sourceFile: meta.sourceFile || null, sourceHash, invoiceKey,
-  batchId: meta.batchId || null, issuer, invoiceNumber, invoiceDate: normDate(extraction.invoiceDate),
-  currency: extraction.currency || null,
-  printedTotalExVat: numOrNull(extraction.printedTotalExVat),
-  printedTotalIncVat: numOrNull(extraction.printedTotalIncVat),
+  batchId: meta.batchId || null, issuer, invoiceNumber, invoiceDate,
+  currency,
+  printedTotalExVat,
+  printedTotalIncVat,
   shipmentCount: shipmentRows.length, totalPallets, totalHaulingWeightKg,
   confidence: documentConfidence, status,
   flags_object: JSON.stringify(allFlags),
@@ -555,8 +958,23 @@ const getExisting = node({
           { keyName: 'invoiceKey', condition: 'eq', keyValue: expr('{{ $json.documentRow.invoiceKey }}') },
         ],
       },
-      returnAll: false,
-      limit: 1,
+      returnAll: true,
+    },
+  },
+});
+
+const checkExisting = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check existing',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const doc = $('Validate and build rows').first().json.documentRow;
+const matches = $input.all().map(i => i.json).filter(r => r && r.id && r.status !== 'failed');
+const dup = (doc.status !== 'failed' && matches.length > 0) ? matches[0] : null;
+return [{ json: { isDuplicate: Boolean(dup), matchedId: dup ? dup.id : null, matchedDocumentId: dup ? dup.documentId : null } }];`,
     },
   },
 });
@@ -570,7 +988,7 @@ const isDuplicate = ifElse({
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
         conditions: [
           {
-            leftValue: expr('{{ $json.id ? "yes" : "" }}'),
+            leftValue: expr('{{ $json.isDuplicate ? "yes" : "" }}'),
             operator: { type: 'string', operation: 'notEmpty' },
             rightValue: '',
           },
@@ -613,7 +1031,11 @@ const insertDuplicate = node({
       resource: 'row',
       operation: 'insert',
       dataTableId: { __rl: true, mode: 'id', value: 'HJDH1Frpj235Z3IH' },
-      columns: { mappingMode: 'autoMapInputData', value: {}, schema: [] },
+      columns: {
+        mappingMode: 'defineBelow',
+        value: DOCUMENTS_VALUE,
+        schema: DOCUMENTS_SCHEMA,
+      },
     },
   },
 });
@@ -641,7 +1063,11 @@ const insertDocument = node({
       resource: 'row',
       operation: 'insert',
       dataTableId: { __rl: true, mode: 'id', value: 'HJDH1Frpj235Z3IH' },
-      columns: { mappingMode: 'autoMapInputData', value: {}, schema: [] },
+      columns: {
+        mappingMode: 'defineBelow',
+        value: DOCUMENTS_VALUE,
+        schema: DOCUMENTS_SCHEMA,
+      },
     },
   },
 });
@@ -669,7 +1095,11 @@ const insertShipments = node({
       resource: 'row',
       operation: 'insert',
       dataTableId: { __rl: true, mode: 'id', value: 'RCNYmk0aPPU0gNJj' },
-      columns: { mappingMode: 'autoMapInputData', value: {}, schema: [] },
+      columns: {
+        mappingMode: 'defineBelow',
+        value: SHIPMENTS_VALUE,
+        schema: SHIPMENTS_SCHEMA,
+      },
     },
   },
 });
@@ -680,20 +1110,29 @@ export default workflow('matmissionen-document-intake', 'Matmissionen document i
   .to(getDocType)
   .to(promptConfig)
   .to(
-    routeMedia
-      .onCase(0, imageInfo.to(upscaleFull.to(cropLeft.to(buildVisionRequest.to(analyzeDeepSeek.to(parseExtraction))))))
-      .onCase(1, analyzePdf.to(parseExtraction)),
-  )
-  .to(validate)
-  .to(getExisting)
-  .to(
-    isDuplicate
-      .onTrue(handleDuplicate.to(insertDuplicate))
+    hasConfigError
+      .onTrue(validate)
       .onFalse(
-        flattenDocument.to(
-          insertDocument.to(
-            flattenShipments.to(insertShipments),
+        routeMedia
+          .onCase(0, imageInfo.to(upscaleFull.to(cropLeft.to(buildVisionRequest.to(analyzeDeepSeek.to(parseExtraction))))))
+          .onCase(1, analyzePdf.to(parseExtraction))
+          .onCase(2, unsupportedMedia.to(validate)),
+      ),
+  )
+  .add(parseExtraction.to(validate))
+  .add(
+    validate
+      .to(getExisting)
+      .to(checkExisting)
+      .to(
+        isDuplicate
+          .onTrue(handleDuplicate.to(insertDuplicate))
+          .onFalse(
+            flattenDocument.to(
+              insertDocument.to(
+                flattenShipments.to(insertShipments),
+              ),
+            ),
           ),
-        ),
       ),
   );
