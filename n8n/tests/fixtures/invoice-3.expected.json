@@ -1,0 +1,90 @@
+{
+  "document": {
+    "documentType": "transport_invoice",
+    "invoiceNumber": "230406",
+    "invoiceDate": null,
+    "currency": "SEK",
+    "issuer": null,
+    "shipmentCount": 4,
+    "totalPallets": 14,
+    "totalHaulingWeightKg": 10960,
+    "status": "needs_review"
+  },
+  "shipments": [
+    {
+      "shipmentId": "6763503817",
+      "shipmentDate": "2026-10-21",
+      "company": "Supplier A",
+      "fromCity": "Västerås",
+      "fromCityOptional": true,
+      "toCity": "Trollhättan",
+      "bookedAt": null,
+      "haulageContractor": "Hauler A",
+      "pallets": 2,
+      "grossWeightKg": 425,
+      "haulingWeightKg": 1600,
+      "priceExVat": 1911.15,
+      "priceIncVat": 2388.94,
+      "pricePerPalletExVat": 955.58,
+      "pricePerKgExVat": 1.1945
+    },
+    {
+      "shipmentId": "0010042091",
+      "shipmentDate": "2026-10-22",
+      "company": null,
+      "fromCity": "Västerås",
+      "toCity": "Västerås",
+      "bookedAt": null,
+      "haulageContractor": "Hauler B",
+      "pallets": 2,
+      "grossWeightKg": 820,
+      "haulingWeightKg": 1560,
+      "priceExVat": 1184.39,
+      "priceIncVat": 1480.49,
+      "pricePerPalletExVat": 592.2,
+      "pricePerKgExVat": 0.7592
+    },
+    {
+      "shipmentId": "0010043768",
+      "shipmentDate": "2026-10-22",
+      "company": null,
+      "fromCity": "Linköping",
+      "toCity": "Linköping",
+      "bookedAt": null,
+      "haulageContractor": "Hauler C",
+      "pallets": 4,
+      "grossWeightKg": 1400,
+      "haulingWeightKg": 3120,
+      "priceExVat": 2937.77,
+      "priceIncVat": 3672.21,
+      "pricePerPalletExVat": 734.44,
+      "pricePerKgExVat": 0.9416
+    },
+    {
+      "shipmentId": "0010040608",
+      "shipmentDate": "2026-10-22",
+      "company": null,
+      "fromCity": "Örebro",
+      "toCity": "Örebro",
+      "bookedAt": null,
+      "haulageContractor": "Hauler C",
+      "pallets": 6,
+      "grossWeightKg": 820,
+      "haulingWeightKg": 4680,
+      "priceExVat": 8703.0,
+      "priceIncVat": 10878.75,
+      "pricePerPalletExVat": 1450.5,
+      "pricePerKgExVat": 1.8596
+    }
+  ],
+  "requiredFlagCodes": [
+    "VAT_MISMATCH",
+    "INVOICE_DATE_MISSING",
+    "INVOICE_TOTAL_MISSING",
+    "ISSUER_NOT_FOUND",
+    "BOOKED_AT_MISSING"
+  ],
+  "forbiddenFlagCodes": [
+    "COMPANY_MISSING"
+  ]
+}
