@@ -210,14 +210,299 @@ if (Array.isArray(inputFirst.documents) || Array.isArray(inputFirst.shipments)) 
 
 var rawFormatVal = query && query.format ? (Array.isArray(query.format) ? query.format[0] : query.format) : 'html';
 var rawFormat = rawFormatVal ? String(rawFormatVal).trim().toLowerCase() : 'html';
-var format = rawFormat === 'json' ? 'json' : (rawFormat === 'csv' ? 'csv' : 'html');
+var format = rawFormat === 'json' ? 'json' : (rawFormat === 'csv' ? 'csv' : (rawFormat === 'openapi' ? 'openapi' : 'html'));
 var rawBatchVal = query && query.batchId ? (Array.isArray(query.batchId) ? query.batchId[0] : query.batchId) : '';
 var batchId = rawBatchVal ? String(rawBatchVal).trim() : '';
+var rawDocVal = query && query.doc ? (Array.isArray(query.doc) ? query.doc[0] : query.doc) : '';
+var docViewId = rawDocVal ? String(rawDocVal).trim() : '';
+var rawDocPreviewVal = query && query.docPreview ? (Array.isArray(query.docPreview) ? query.docPreview[0] : query.docPreview) : '';
+var docPreviewId = rawDocPreviewVal ? String(rawDocPreviewVal).trim() : '';
+
+if (format === 'openapi') {
+  var openApiSpec = {
+    openapi: '3.1.0',
+    info: {
+      title: 'Matmissionen Document Trust & Transport Stats API',
+      version: '1.0.0',
+      description: 'Public n8n Cloud backend for uploading transport invoices and energy bills (PNG, JPG, PDF), running deterministic trust & validation checks, blocking duplicates, exporting Excel-compatible 16-column CSV, and serving aggregate transport KPIs, supplier quality, insights, and document previews. Give this URL directly to any AI assistant or frontend generator to integrate with this backend.',
+    },
+    servers: [
+      { url: 'https://matmissionen.app.n8n.cloud', description: 'Live Matmissionen n8n Cloud instance' },
+    ],
+    'x-ai-assistant-guide': {
+      purpose: 'Connect any custom web UI, script, or AI copilot to the Matmissionen n8n document pipeline without changing workflows.',
+      frontendIntegrationFlow: [
+        '1. Fetch dashboard state with GET /webhook/matmissionen/stats?format=json',
+        '2. Before uploading, read (allNonDuplicateDocuments + duplicateDocuments) as BASE_TOTAL',
+        '3. POST multipart/form-data to /form/matmissionen-intake with field-0 (file: PNG/JPG/PDF) and field-1 (documentType: transport_invoice | energy_bill)',
+        '4. Poll GET /webhook/matmissionen/stats?format=json every 2.5s until (allNonDuplicateDocuments + duplicateDocuments) > BASE_TOTAL (typically 5-15s)',
+        '5. Read aggregate KPIs, lastDocumentLog (step trace, assertions, evidence quotes), and render links to ?doc=<documentId> or ?format=csv',
+      ],
+      csvSpecification: {
+        endpoint: '/webhook/matmissionen/stats?format=csv',
+        encoding: 'UTF-8 RFC-4180 CSV with attachment filename matmissionen-shipments.csv',
+        formulaInjectionGuard: 'String cells starting with =, +, -, or @ are prefixed with a single quote',
+        columns: [
+          'Date of shipment', 'Company', 'From', 'To', 'Booked at', 'Haulage contractor',
+          'No. of pallets', 'Hauling weight', 'Price excluding VAT', 'Price including VAT',
+          'Price per pallet ex VAT', 'Price per Hauling KG ex VAT',
+          'Document ID', 'Invoice number', 'Status', 'Flags',
+        ],
+      },
+      kpiDefinitions: {
+        volumeKpis: 'documents, shipments, pallets, haulingWeightKg, grossWeightKg sum all non-duplicate, non-failed transport_invoice records.',
+        ratioDenominators: 'costPerPalletExVat sums only shipments with both priceExVat and pallets > 0; costPerKgExVat sums only shipments with both priceExVat and haulingWeightKg > 0. Check coverage object.',
+        energyIsolation: 'energy_bill documents appear under aggregate.energy and never mix into transport /pallet or /kg KPIs.',
+      },
+    },
+    paths: {
+      '/form/matmissionen-intake': {
+        post: {
+          summary: 'Upload a document (PNG, JPG, PDF) for vision extraction & validation',
+          description: 'Starts the asynchronous 24-node intake workflow. Images route through 2x PNG upscale + 62% left-column crop + DeepSeek V4.1 Flash; PDFs route directly to Anthropic claude-sonnet-5. Duplicates are detected by SHA-256 hash or normalized invoiceKey.',
+          requestBody: {
+            required: true,
+            content: {
+              'multipart/form-data': {
+                schema: {
+                  type: 'object',
+                  required: ['field-0', 'field-1'],
+                  properties: {
+                    'field-0': { type: 'string', format: 'binary', description: 'Uploaded invoice or energy bill file (PNG, JPG, JPEG, or PDF)' },
+                    'field-1': { type: 'string', enum: ['transport_invoice', 'energy_bill'], default: 'transport_invoice', description: 'Configured document type key in matmissionen_document_types' },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description: 'Submission queued successfully (poll ?format=json to observe persisted document row)',
+              content: { 'text/html': { schema: { type: 'string' } } },
+            },
+          },
+        },
+      },
+      '/webhook/matmissionen/stats': {
+        get: {
+          summary: 'Read dashboard HTML, aggregate JSON, 16-column CSV, OpenAPI spec, or inspect a document',
+          parameters: [
+            { name: 'format', in: 'query', required: false, schema: { type: 'string', enum: ['html', 'json', 'csv', 'openapi'], default: 'html' }, description: 'Response representation (omit for interactive HTML dashboard)' },
+            { name: 'batchId', in: 'query', required: false, schema: { type: 'string' }, description: 'Optional batchId filter applied across JSON, CSV, and HTML views' },
+            { name: 'doc', in: 'query', required: false, schema: { type: 'string' }, description: 'Document ID to render full-page HTML viewer + download button' },
+            { name: 'docPreview', in: 'query', required: false, schema: { type: 'string' }, description: 'Document ID to fetch JSON { documentId, sourceFile, status, previewDataUrl }' },
+          ],
+          responses: {
+            '200': {
+              description: 'Requested representation based on query parameters',
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/MatmissionenStatsAggregate' },
+                },
+                'text/csv': {
+                  schema: { type: 'string', description: 'RFC-4180 CSV with 16 canonical Excel + audit columns' },
+                },
+                'text/html': {
+                  schema: { type: 'string', description: 'Interactive dashboard HTML or ?doc=<id> viewer HTML' },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    components: {
+      schemas: {
+        MatmissionenStatsAggregate: {
+          type: 'object',
+          properties: {
+            generatedAt: { type: 'string', format: 'date-time' },
+            batchId: { type: ['string', 'null'] },
+            documents: { type: 'integer', description: 'Active non-duplicate, non-failed transport_invoice documents' },
+            allNonDuplicateDocuments: { type: 'integer' },
+            duplicateDocuments: { type: 'integer' },
+            failedDocuments: { type: 'integer' },
+            shipments: { type: 'integer' },
+            pallets: { type: 'number' },
+            haulingWeightKg: { type: 'number' },
+            grossWeightKg: { type: 'number' },
+            priceExVat: { type: 'number' },
+            priceIncVat: { type: 'number' },
+            costPerPalletExVat: { type: ['number', 'null'] },
+            costPerKgExVat: { type: ['number', 'null'] },
+            coverage: {
+              type: 'object',
+              properties: {
+                priceRows: { type: 'integer' },
+                weightRows: { type: 'integer' },
+                totalRows: { type: 'integer' },
+                palletCostedRows: { type: 'integer' },
+                palletCostedPallets: { type: 'number' },
+                kgCostedRows: { type: 'integer' },
+                kgCostedWeightKg: { type: 'number' },
+              },
+            },
+            byToCity: { type: 'array', items: { $ref: '#/components/schemas/CityBreakdown' } },
+            byFromCity: { type: 'array', items: { $ref: '#/components/schemas/CityBreakdown' } },
+            byCompany: { type: 'array', items: { $ref: '#/components/schemas/QualityBreakdown' } },
+            byBookedAt: { type: 'array', items: { $ref: '#/components/schemas/QualityBreakdown' } },
+            byHaulageContractor: { type: 'array', items: { $ref: '#/components/schemas/QualityBreakdown' } },
+            flagsByCode: { type: 'array', items: { type: 'object' } },
+            flagsByDocument: { type: 'array', items: { type: 'object' } },
+            insights: { type: 'array', items: { type: 'string' } },
+            energy: {
+              type: 'object',
+              properties: {
+                documents: { type: 'integer' },
+                totalKwh: { type: 'number' },
+                totalExVat: { type: 'number' },
+                totalIncVat: { type: 'number' },
+                items: { type: 'array', items: { type: 'object' } },
+              },
+            },
+            lastDocumentLog: { type: ['object', 'null'], description: 'Execution trace, path steps, rule assertions, and printed source quotes for newest upload' },
+            recentDocumentLogs: { type: 'array', items: { type: 'object' } },
+          },
+        },
+        CityBreakdown: {
+          type: 'object',
+          properties: {
+            city: { type: 'string' },
+            shipments: { type: 'integer' },
+            pallets: { type: 'number' },
+            haulingWeightKg: { type: 'number' },
+            priceExVat: { type: 'number' },
+            priceIncVat: { type: 'number' },
+          },
+        },
+        QualityBreakdown: {
+          type: 'object',
+          properties: {
+            supplier: { type: 'string' },
+            documents: { type: 'integer' },
+            shipments: { type: 'integer' },
+            pallets: { type: 'number' },
+            haulingWeightKg: { type: 'number' },
+            priceExVat: { type: 'number' },
+            costPerPalletExVat: { type: ['number', 'null'] },
+            costPerKgExVat: { type: ['number', 'null'] },
+            flagRate: { type: 'number' },
+            missingFieldRate: { type: 'number' },
+          },
+        },
+      },
+    },
+  };
+  return [{
+    json: {
+      format: 'json',
+      batchId: batchId || null,
+      aggregate: openApiSpec,
+      csv: '',
+      html: '',
+    },
+  }];
+}
+
+function isSafePreviewDataUrl(u) {
+  return typeof u === 'string' && /^data:(image\\/(png|jpeg|jpg|webp|gif)|application\\/pdf);base64,[A-Za-z0-9+/=]+$/i.test(u);
+}
 
 // Filter synthetic empty rows emitted by alwaysOutputData: true
 var allDocs = rawDocs.filter(function (d) {
   return Boolean(d && typeof d === 'object' && Object.keys(d).length > 0 && !d.error);
 });
+var allDocsById = Object.create(null);
+for (var adi = 0; adi < allDocs.length; adi++) {
+  if (allDocs[adi].documentId) allDocsById[allDocs[adi].documentId] = allDocs[adi];
+}
+function resolveDocPreview(doc) {
+  if (!doc) return null;
+  var rEx = parseObj(doc.rawExtraction_object);
+  var pUrl = (rEx && rEx._pipeline && isSafePreviewDataUrl(rEx._pipeline.previewDataUrl)) ? rEx._pipeline.previewDataUrl : null;
+  if (!pUrl && doc.status === 'duplicate') {
+    var canonId = (rEx && rEx._pipeline && rEx._pipeline.duplicateMatch && rEx._pipeline.duplicateMatch.matchedDocumentId)
+      ? rEx._pipeline.duplicateMatch.matchedDocumentId
+      : String(doc.documentId || '').split('-dup-')[0];
+    if (canonId && allDocsById[canonId]) {
+      var cEx = parseObj(allDocsById[canonId].rawExtraction_object);
+      if (cEx && cEx._pipeline && isSafePreviewDataUrl(cEx._pipeline.previewDataUrl)) pUrl = cEx._pipeline.previewDataUrl;
+    }
+  }
+  return pUrl;
+}
+
+if (docPreviewId) {
+  var pDoc = allDocsById[docPreviewId] || null;
+  var pData = resolveDocPreview(pDoc);
+  return [{
+    json: {
+      format: 'json',
+      batchId: batchId || null,
+      aggregate: {
+        documentId: pDoc ? pDoc.documentId : docPreviewId,
+        sourceFile: pDoc ? pDoc.sourceFile : null,
+        status: pDoc ? pDoc.status : 'not_found',
+        previewDataUrl: pData,
+      },
+      csv: '',
+      html: '',
+    },
+  }];
+}
+
+if (docViewId) {
+  var vDoc = allDocsById[docViewId] || null;
+  var backHref = 'https://matmissionen.app.n8n.cloud/webhook/matmissionen/stats';
+  var vHtml = '';
+  if (!vDoc) {
+    vHtml = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Document not found</title>' +
+      '<style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;margin:40px auto;max-width:640px;padding:0 16px;color:#17212b;background:#f5f7f9}' +
+      '.card{background:#fff;border:1px solid #d9e2ec;border-radius:10px;padding:24px}</style></head><body>' +
+      '<div class="card"><h2>Document not found</h2><p>No document matches ID <code>' + escHtml(docViewId) + '</code>.</p>' +
+      '<p><a href="' + escHtml(backHref) + '">&larr; Back to Dashboard</a></p></div></body></html>';
+  } else {
+    var vPreview = resolveDocPreview(vDoc);
+    var vIsPdf = vPreview && /^data:application\\/pdf/i.test(vPreview);
+    var vBody = '';
+    if (vPreview && vIsPdf) {
+      vBody = '<object data="' + vPreview + '" type="application/pdf" style="width:100%;height:78vh;border:1px solid #d9e2ec;border-radius:8px;background:#fff">' +
+        '<p>PDF inline view unavailable in this browser. <a href="' + vPreview + '" download="' + escHtml(vDoc.sourceFile || 'document.pdf') + '">Download PDF</a></p></object>';
+    } else if (vPreview) {
+      vBody = '<div class="img-wrap"><img src="' + vPreview + '" alt="' + escHtml(vDoc.sourceFile || 'Document preview') + '"></div>';
+    } else {
+      vBody = '<div class="no-prev">Preview binary not stored on this row (uploaded before preview capture enabled or file &gt; 450 KB). Audit metadata &amp; extracted quotes remain recorded in the Data Table.</div>';
+    }
+    var dlBtn = vPreview
+      ? '<a class="btn btn-primary" href="' + vPreview + '" download="' + escHtml(vDoc.sourceFile || 'document') + '">Download Original</a>'
+      : '';
+    vHtml = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+      '<title>' + escHtml(vDoc.sourceFile || 'Document Viewer') + ' — Matmissionen</title>' +
+      '<style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;margin:0;background:#f5f7f9;color:#17212b}' +
+      '.wrap{max-width:1100px;margin:0 auto;padding:20px}' +
+      '.bar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;background:#fff;border:1px solid #d9e2ec;border-radius:10px;padding:14px 18px;margin-bottom:16px}' +
+      '.btn{display:inline-block;padding:8px 13px;border-radius:6px;background:#fff;border:1px solid #cbd2d9;color:#1f2933;text-decoration:none;font-size:13px;font-weight:600}' +
+      '.btn-primary{background:#1e6f50;border-color:#1e6f50;color:#fff}' +
+      '.img-wrap{background:#fff;border:1px solid #d9e2ec;border-radius:10px;padding:16px;text-align:center}' +
+      '.img-wrap img{max-width:100%;height:auto;border:1px solid #e4e7eb;border-radius:4px}' +
+      '.no-prev{background:#fff;border:1px dashed #cbd2d9;border-radius:10px;padding:28px;text-align:center;color:#486581}</style></head><body><div class="wrap">' +
+      '<div class="bar"><div><strong>' + escHtml(vDoc.sourceFile || 'document') + '</strong>' +
+      '<div style="font-size:12px;color:#52606d;margin-top:2px">Invoice: ' + escHtml(vDoc.invoiceNumber || 'null') + ' · Type: ' + escHtml(vDoc.documentType || 'unknown') + ' · Status: ' + escHtml(vDoc.status || 'unknown') + ' · SHA-256: ' + escHtml(String(vDoc.sourceHash || '').slice(0, 12)) + '</div></div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap">' + dlBtn +
+      '<a class="btn" href="https://matmissionen.app.n8n.cloud/projects/T620xqWFNre1UVwf/datatables/HJDH1Frpj235Z3IH" target="_blank" rel="noopener">Open Data Table &#8599;</a>' +
+      '<a class="btn" href="' + escHtml(backHref) + '">&larr; Back to Dashboard</a></div></div>' +
+      vBody + '</div></body></html>';
+  }
+  return [{
+    json: {
+      format: 'html',
+      batchId: batchId || null,
+      aggregate: { documentId: docViewId },
+      csv: '',
+      html: vHtml,
+    },
+  }];
+}
 var allShipments = rawShipments.filter(function (s) {
   return Boolean(s && typeof s === 'object' && Object.keys(s).length > 0 && !s.error);
 });
@@ -1013,6 +1298,9 @@ function buildDocAuditLog(doc, docShips) {
     }
   }
 
+  var resolvedPreview = resolveDocPreview(doc);
+  var docUrl = 'https://matmissionen.app.n8n.cloud/webhook/matmissionen/stats?doc=' + encodeURIComponent(doc.documentId || '');
+  var dtUrl = 'https://matmissionen.app.n8n.cloud/projects/T620xqWFNre1UVwf/datatables/HJDH1Frpj235Z3IH';
   return {
     documentId: doc.documentId || null,
     sourceFile: sFile,
@@ -1026,6 +1314,10 @@ function buildDocAuditLog(doc, docShips) {
     route: route,
     model: modelName,
     provider: providerName,
+    hasPreview: Boolean(resolvedPreview),
+    isImagePreview: Boolean(resolvedPreview && /^data:image\\//i.test(resolvedPreview)),
+    documentUrl: docUrl,
+    sourceTableUrl: dtUrl,
     flagCount: dFlags.length,
     pathSteps: pathSteps,
     assertions: assertions,
@@ -1371,22 +1663,59 @@ var modalScript = '<script>(function(){' +
   'var submitBtn=document.getElementById("upload-submit");' +
   'var statusEl=document.getElementById("upload-status");' +
   'var refreshEl=document.getElementById("upload-refresh");' +
-  'var busy=false;var pollTimer=null;' +
+  'var busy=false;var pollTimer=null;var previewCache={};' +
   'function el(tag,cls,txt){var n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined&&txt!==null)n.textContent=String(txt);return n;}' +
+  'function renderPreviewThumb(d,slot){' +
+    'slot.textContent="";' +
+    'if(!d||!d.documentId)return;' +
+    'if(!d.hasPreview){' +
+      'var emptyBox=el("div","log-thumb-empty","No image preview");' +
+      'slot.appendChild(emptyBox);return;' +
+    '}' +
+    'if(!d.isImagePreview){' +
+      'var pdfLink=el("a","log-thumb-link","");pdfLink.href=d.documentUrl;pdfLink.target="_blank";pdfLink.rel="noopener noreferrer";pdfLink.title="Open PDF document in new tab";' +
+      'var pdfCard=el("div","log-pdf-badge","PDF");' +
+      'pdfLink.appendChild(pdfCard);slot.appendChild(pdfLink);return;' +
+    '}' +
+    'var cached=previewCache[d.documentId];' +
+    'function mountImg(url){' +
+      'slot.textContent="";' +
+      'if(!url||url.indexOf("data:image/")!==0){slot.appendChild(el("div","log-thumb-empty","Preview unavailable"));return;}' +
+      'var lk=el("a","log-thumb-link","");lk.href=d.documentUrl;lk.target="_blank";lk.rel="noopener noreferrer";lk.title="Open full invoice in new tab";' +
+      'var img=document.createElement("img");img.className="log-thumb";img.src=url;img.alt=d.sourceFile||"Document preview";' +
+      'lk.appendChild(img);slot.appendChild(lk);' +
+    '}' +
+    'if(cached){mountImg(cached);return;}' +
+    'slot.appendChild(el("div","log-thumb-empty","Loading..."));' +
+    'fetch(STATS_URL+"?docPreview="+encodeURIComponent(d.documentId),{cache:"no-store"}).then(function(r){return r.json();}).then(function(res){' +
+      'var u=res&&res.previewDataUrl;' +
+      'if(u)previewCache[d.documentId]=u;' +
+      'mountImg(u);' +
+    '}).catch(function(){slot.textContent="";slot.appendChild(el("div","log-thumb-empty","Preview error"));});' +
+  '}' +
   'function renderLog(idx){' +
     'if(!logBody)return;' +
     'logBody.textContent="";' +
     'if(!RECENT_LOGS||!RECENT_LOGS.length){logBody.appendChild(el("p","muted","No processed documents found yet. Upload a document to generate an audit trace."));return;}' +
     'var d=RECENT_LOGS[idx]||RECENT_LOGS[0];' +
-    'var metaCard=el("div","log-summary");' +
+    'var metaCard=el("div","log-summary log-summary-flex");' +
+    'var thumbSlot=el("div","log-thumb-slot","");' +
+    'metaCard.appendChild(thumbSlot);' +
+    'var metaInfo=el("div","log-meta-info","");' +
     'var stBadge=el("span","log-pill st-"+(d.status||"needs_review"),(d.status||"unknown").toUpperCase());' +
     'var metaTitle=el("div","log-title-row");' +
     'metaTitle.appendChild(el("strong","",d.sourceFile||"document"));' +
     'metaTitle.appendChild(el("span","muted"," · invoice: "+(d.invoiceNumber||"null")+" · type: "+d.documentType+" · route: "+d.route+(d.model?" ("+d.model+")":"")+(d.confidence!==null?" · confidence: "+d.confidence:"")));' +
     'metaTitle.appendChild(stBadge);' +
-    'metaCard.appendChild(metaTitle);' +
-    'if(d.timestamp){metaCard.appendChild(el("div","muted","Recorded at: "+d.timestamp+(d.documentId?" · documentId: "+d.documentId:"")));}' +
+    'metaInfo.appendChild(metaTitle);' +
+    'if(d.timestamp){metaInfo.appendChild(el("div","muted","Recorded at: "+d.timestamp+(d.documentId?" · documentId: "+d.documentId:"")));}' +
+    'var linksRow=el("div","log-links","");' +
+    'if(d.documentUrl){var viewA=el("a","btn btn-sm","View Full Document \\u2197");viewA.href=d.documentUrl;viewA.target="_blank";viewA.rel="noopener noreferrer";linksRow.appendChild(viewA);}' +
+    'if(d.sourceTableUrl){var dtA=el("a","btn btn-sm","Open Data Table \\u2197");dtA.href=d.sourceTableUrl;dtA.target="_blank";dtA.rel="noopener noreferrer";linksRow.appendChild(dtA);}' +
+    'metaInfo.appendChild(linksRow);' +
+    'metaCard.appendChild(metaInfo);' +
     'logBody.appendChild(metaCard);' +
+    'renderPreviewThumb(d,thumbSlot);' +
     'logBody.appendChild(el("h3","log-sec-title","1. Pipeline Path & Preprocessing"));' +
     'var pathList=el("div","log-term");' +
     'for(var pi=0;pi<(d.pathSteps||[]).length;pi++){' +
@@ -1590,6 +1919,16 @@ var html = '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
   '.modal-wide{max-width:860px;max-height:86vh;display:flex;flex-direction:column}' +
   '.log-scroll{overflow-y:auto;padding-right:4px;margin-top:8px}' +
   '.log-summary{background:#f8fafc;border:1px solid #d9e2ec;border-radius:8px;padding:10px 12px;margin-bottom:12px}' +
+  '.log-summary-flex{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}' +
+  '.log-thumb-slot{flex:0 0 auto}' +
+  '.log-meta-info{flex:1 1 260px;min-width:0}' +
+  '.log-thumb-link{display:inline-block;border:1px solid #cbd2d9;border-radius:6px;overflow:hidden;background:#fff;box-shadow:0 2px 6px rgba(16,42,67,.08)}' +
+  '.log-thumb-link:hover{border-color:#1e6f50}' +
+  '.log-thumb{display:block;width:110px;height:88px;object-fit:cover}' +
+  '.log-pdf-badge{width:96px;height:78px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;color:#991b1b;background:#fef2f2}' +
+  '.log-thumb-empty{width:110px;height:78px;display:flex;align-items:center;justify-content:center;text-align:center;font-size:11px;color:#616e7c;background:#fff;border:1px dashed #cbd2d9;border-radius:6px;padding:4px}' +
+  '.log-links{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}' +
+  '.btn-sm{padding:5px 9px;font-size:12px}' +
   '.log-title-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px}' +
   '.log-sec-title{margin:14px 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:#334e68}' +
   '.log-term{background:#0f172a;color:#e2e8f0;border-radius:8px;padding:10px 12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.55}' +
@@ -1612,6 +1951,7 @@ var html = '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
   '<button type="button" class="btn" data-open-log="1" title="Open pipeline execution trace &amp; verification assertions for the latest uploaded document">' + escHtml(logBtnLabel) + '</button>' +
   '<a class="btn" href="' + escHtml(csvUrl) + '" download="matmissionen-shipments.csv" title="Download all active transport shipments as an Excel-compatible spreadsheet (.csv)">Download CSV</a>' +
   '<a class="btn" href="' + escHtml(jsonUrl) + '" title="Open machine-readable JSON feed (?format=json) for integrations &amp; audit checks">JSON API</a>' +
+  '<a class="btn" href="?format=openapi" target="_blank" rel="noopener noreferrer" title="Open OpenAPI 3.1 JSON spec documenting Upload, JSON, 16-col CSV &amp; Preview endpoints for any AI assistant or frontend">OpenAPI Spec</a>' +
   '</div></div>' +
   emptyBanner +
   '<div class="cards">' +

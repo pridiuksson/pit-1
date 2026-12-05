@@ -164,14 +164,21 @@ const item = $input.first();
 const bin = item.binary.data;
 const buffer = await this.helpers.getBinaryDataBuffer(0, 'data');
 const sourceHash = crypto.createHash('sha256').update(buffer).digest('hex');
+const rawMime = String(bin.mimeType || 'application/octet-stream');
+const mimeLower = rawMime.toLowerCase();
+const isPreviewableMime = /^image\\/(png|jpeg|jpg|webp|gif)$/.test(mimeLower) || mimeLower === 'application/pdf';
+const previewDataUrl = (isPreviewableMime && buffer.length <= 450000)
+  ? ('data:' + mimeLower + ';base64,' + buffer.toString('base64'))
+  : null;
 return [{
   json: {
     ...item.json,
     sourceFile: bin.fileName || 'unknown',
-    mimeType: bin.mimeType || 'application/octet-stream',
+    mimeType: rawMime,
     fileSize: buffer.length,
     sourceHash,
     documentTypeHint: item.json.documentType || 'transport_invoice',
+    previewDataUrl,
   },
   binary: { data: bin },
 }];`,
@@ -674,6 +681,7 @@ const pipelineAudit = {
   configLoaded: !meta.configError,
   documentType,
   processedAt: new Date().toISOString(),
+  previewDataUrl: (typeof meta.previewDataUrl === 'string' && meta.previewDataUrl.startsWith('data:')) ? meta.previewDataUrl : null,
   checksExecuted: [
     'json_schema_parse',
     'printed_evidence_grounding',
@@ -1093,6 +1101,7 @@ try { rawObj = JSON.parse(doc.rawExtraction_object || '{}'); } catch (e) { rawOb
 rawObj._pipeline = Object.assign({}, rawObj._pipeline || {}, {
   duplicateMatch: { matchedId: check.matchedId || null, matchedDocumentId: check.matchedDocumentId || null, outcome: 'blocked_duplicate' },
 });
+delete rawObj._pipeline.previewDataUrl;
 return [{ json: {
   ...doc,
   documentId: doc.documentId + '-dup-' + Date.now(),
