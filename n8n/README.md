@@ -1,62 +1,64 @@
-# Matmissionen n8n document trust pipeline
+# Matmissionen n8n Document Trust Pipeline
 
-Form upload → vision extraction → deterministic validation → n8n Data Tables.
+Form upload → config-driven vision extraction → deterministic validation → duplicate detection → n8n Data Tables → live HTML / JSON / CSV dashboard.
 
-## Live workflow
+## Live Workflows & Tables
 
-| Item | Value |
-|---|---|
-| Intake workflow | `8SCOM4HC8ACS3PP8` (`Matmissionen document intake (DeepSeek)`) |
-| Source of truth | `n8n/workflows/01-document-intake.ts` |
-| JSON snapshot | `n8n/workflows/01-document-intake.json` |
-| Form | `https://matmissionen.app.n8n.cloud/form/matmissionen-intake` |
-| Tables | `documents` `HJDH1Frpj235Z3IH`, `shipments` `RCNYmk0aPPU0gNJj`, `document_types` `2RYCzXgNBlaSoNC8` |
+| Item | ID / URL | Notes |
+|---|---|---|
+| Intake workflow | `3sstoZjxxcwwhTYR` (`Matmissionen document intake`) | 24 nodes, published |
+| Dashboard workflow | `84ZvBDO8AZDMGQCz` (`Matmissionen stats dashboard`) | 8 nodes, published |
+| Form URL | `https://matmissionen.app.n8n.cloud/form/matmissionen-intake` | Upload PNG, JPG, or PDF (`transport_invoice` or `energy_bill`) |
+| Dashboard URL | `https://matmissionen.app.n8n.cloud/webhook/matmissionen/stats` | HTML (`?format=json`, `?format=csv`, optional `?batchId=...`) |
+| `documents` table | `HJDH1Frpj235Z3IH` | Document headers, status, flags JSON, raw extraction audit |
+| `shipments` table | `RCNYmk0aPPU0gNJj` | Canonical transport shipment rows |
+| `document_types` table | `2RYCzXgNBlaSoNC8` | Config-driven `transport_invoice` + `energy_bill` prompts & rules |
+| Academic Cloud credential | `akKPcz37ngmBYo44` | `httpBearerAuth` created from `ACADEMIA_KEY` via n8n REST API |
 
 ## Models
 
-**Images: DeepSeek V4.1 Flash** (`deepseek-v4.1-flash-1017`) on Academic Cloud.
-`POST https://chat-ai.academiccloud.de/v1/chat/completions`.
+- **Images (PNG/JPG):** DeepSeek V4.1 Flash (`deepseek-v4.1-flash-1017`) on Academic Cloud (`https://chat-ai.academiccloud.de/v1/chat/completions`, `temperature: 0`, `response_format: {"type":"json_object"}`, `chat_template_kwargs: {"enable_thinking": false}`) with 2× upscale + 62% left-column crop.
+- **PDFs:** Anthropic `claude-sonnet-5` via n8n Gateway credits (`document: analyze`).
+- **Gemini:** experimental baseline only (`gemini-4-hydrogen`).
 
-- `response_format: {"type":"json_object"}`
-- `chat_template_kwargs: {"enable_thinking": false}` — without this the reasoning trace can consume the whole token budget.
-- Two images per request: the full page upscaled 2×, plus a 62% left-column crop. The crop is required for dense two-line `PALL`/`HÖGPALL` and `Brutto`/`Fraktgr.` rows.
-
-**PDFs:** Anthropic `claude-sonnet-5` via n8n Gateway credits (`document: analyze`), until a PDF→image branch is added.
-
-**Gemini fallback:** if ever needed, use `gemini-4-hydrogen`. `gemini-2.5-*` and `gemini-3.5-flash` are legacy and must not be used for new work.
-
-## One-time n8n setup
-
-The MCP import intentionally does not auto-assign credentials to HTTP Request nodes.
-
-1. In n8n: **Credentials → Add → Templated Custom Auth**, name it `Academic Cloud`.
-2. Add header `Authorization` = `Bearer {{academia_key}}`.
-3. Paste the value of `ACADEMIA_KEY` from `.env.local` when prompted.
-4. Open the `Analyze with DeepSeek` node and select the `Academic Cloud` credential.
-5. Publish `8SCOM4HC8ACS3PP8`.
-
-## Local extraction harness
+## Verification & Test Harness
 
 ```sh
-python3 n8n/experiments/academia-extract-test.py
+# 1. Unit tests against deployed live Code nodes (H1-H3, H6 Excel parity, C2, C3, C5-C7, Slice 4 & 5)
+node n8n/tests/run-unit.mjs --strict
+
+# 2. Live intake E2E tests via published Form + Data Table checks
+node n8n/tests/run-intake.mjs invoice-1
+node n8n/tests/run-intake.mjs invoice-2
+node n8n/tests/run-intake.mjs invoice-3
+node n8n/tests/run-intake.mjs invoice-1-pdf
+node n8n/tests/run-intake.mjs duplicate
+node n8n/tests/run-intake.mjs energy-bill
+
+# 3. Live dashboard E2E parity (HTML, JSON, CSV, Data Tables, Slice 4 quality/insights, Slice 5 energy split)
+node n8n/tests/run-dashboard.mjs
 ```
 
-Reads `ACADEMIA_KEY` from `.env.local`, preprocesses each sample with `sips` (2× + left crop), and writes `n8n/experiments/results/invoice-{1,2,3}.academia.json`.
+## Key Files
 
-## Validation harness
-
-`n8n/experiments/test-validate.mjs` executes the live `Validate and build rows` Code node against the saved extraction results. It checks the evidence-based `fromCity` correction without calling n8n.
-
-## Key files
-
-```
+```text
 n8n/
-  workflows/01-document-intake.ts     # Workflow SDK source
-  workflows/01-document-intake.json   # exported live workflow
-  data-tables/*.schema.json           # Data Table definitions
-  data-tables/matmissionen-document-types.seed.json
-  experiments/academia-extract-test.py
-  experiments/probe-image-preprocess.ts
-  experiments/test-validate.mjs
-  experiments/results/invoice-*.academia.json
+  README.md
+  mcp/client.mjs                              # n8n Cloud MCP CLI
+  workflows/
+    01-document-intake.ts / .json             # Intake workflow (SDK source + exported live JSON)
+    02-stats-dashboard.ts / .json             # Stats dashboard (SDK source + exported live JSON)
+  data-tables/
+    matmissionen-documents.schema.json
+    matmissionen-shipments.schema.json
+    matmissionen-document-types.schema.json
+    matmissionen-document-types.seed.json     # Config rows: transport_invoice + energy_bill
+  prompts/
+    transport-invoice.md
+    energy-bill.md
+  tests/
+    fixtures/                                 # excel-rows.json + expected invoice & energy fixtures
+    run-unit.mjs
+    run-intake.mjs
+    run-dashboard.mjs
 ```

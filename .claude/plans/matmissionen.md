@@ -1,7 +1,7 @@
 # Matmissionen — n8n Document Trust Pipeline
 
-> Working document for long-term memory. Created 2026-12-05, restructured 2026-12-05 around vertical slices.
-> **Status: Slice 0 is not green.** Workflow `8SCOM4HC8ACS3PP8` is built (21 nodes) but unpublished, has no credential selected, and has processed **0 documents**. Next action: create the Academic Cloud credential, publish, run invoice 1 (see §2).
+> Working document for long-term memory. Created 2026-12-05, restructured 2026-12-05 around vertical slices. Updated 2026-12-05 (Slices 0–5 complete and verified live).
+> **Status: All slices (0–5) are green live.** Intake workflow `3sstoZjxxcwwhTYR` (24 nodes) and stats dashboard `84ZvBDO8AZDMGQCz` (8 nodes) are published on n8n Cloud. Images use DeepSeek V4.1 Flash (`deepseek-v4.1-flash-1017`) via `Academic Cloud` (`akKPcz37ngmBYo44`); PDFs use Anthropic `claude-sonnet-5` via Gateway credits.
 
 **Build rule:** every slice must end with a working end-to-end demo, a repeatable test, and all earlier slices still green. No horizontal layers, no "we'll wire it later", no building the dashboard before one invoice lands.
 
@@ -64,14 +64,14 @@
 |---|---|---|
 | n8n project | `T620xqWFNre1UVwf` | live |
 | MCP client | `n8n/mcp/client.mjs` | works (`tools` returns 75) |
-| `documents` Data Table | `HJDH1Frpj235Z3IH` | **0 rows** |
-| `shipments` Data Table | `RCNYmk0aPPU0gNJj` | **0 rows** |
-| `document_types` Data Table | `2RYCzXgNBlaSoNC8` | seeded with `transport_invoice` |
-| `01-document-intake` | `8SCOM4HC8ACS3PP8` | 21 nodes, created via builder, **not published**, no credential, never executed |
-| Credentials | — | **none**; Academic Cloud must be created manually |
-| Stats dashboard | — | not started |
-| Repo JSON snapshots | `n8n/workflows/*.json` | not exported yet |
-| `n8n/README.md` | — | not written |
+| `documents` Data Table | `HJDH1Frpj235Z3IH` | live (3 transport docs + 1 duplicate + 1 energy bill) |
+| `shipments` Data Table | `RCNYmk0aPPU0gNJj` | live (10 canonical transport shipments) |
+| `document_types` Data Table | `2RYCzXgNBlaSoNC8` | seeded with `transport_invoice` + `energy_bill` |
+| `01-document-intake` | `3sstoZjxxcwwhTYR` | 24 nodes, **published**, DeepSeek V4.1 Flash (`Academic Cloud`) + Anthropic PDF (`Gateway credits`) |
+| Credentials | `akKPcz37ngmBYo44` | `Academic Cloud` (`httpBearerAuth`) + `Gateway credits` (`anthropicApi`) active |
+| `02-stats-dashboard` | `84ZvBDO8AZDMGQCz` | 8 nodes, **published**, `/webhook/matmissionen/stats` (HTML / `?format=json` / `?format=csv`) |
+| Repo JSON snapshots | `n8n/workflows/*.json` | exported (`01-document-intake.json`, `02-stats-dashboard.json`) |
+| `n8n/README.md` | — | updated with live IDs, test commands, and Slice 5 notes |
 
 ### Acceptance headline
 
@@ -104,12 +104,12 @@ These numbers are the demo's spine. If a change moves any of them, it must move 
 
 | Slice | E2E outcome | Demo moment | Tests | Status |
 |---|---|---|---|---|
-| **0** | Invoice 1 → 1 document + 2 shipments + flags | Upload, show rows and two flags | H1, C2, C3, C4 | **current** |
-| **1** | Invoices 2 and 3 → 10 shipments; PDF works | Three layouts, same table shape | H2, H3, C1, C7 | blocked by 0 |
-| **2** | Re-upload invoice 3 → duplicate, no double count | Upload twice, totals unchanged | H4 | blocked by 1 |
-| **3** | Dashboard HTML/JSON/CSV with totals + flags | Live totals, API, spreadsheet export | H5, H6, C5, C6 | blocked by 2 |
-| **4** | Supplier quality + two insights | "Who leaves out fields" | Quality fixtures | blocked by 3 |
-| **5** | Synthetic energy bill through the same pipeline | "Add a type, not a pipeline" | Energy fixture | optional |
+| **0** | Invoice 1 → 1 document + 2 shipments + flags | Upload, show rows and two flags | H1, C2, C3, C4 | **done** |
+| **1** | Invoices 2 and 3 → 10 shipments; PDF works | Three layouts, same table shape | H2, H3, C1, C7 | **done** |
+| **2** | Re-upload invoice 3 → duplicate, no double count | Upload twice, totals unchanged | H4 | **done** |
+| **3** | Dashboard HTML/JSON/CSV with totals + flags | Live totals, API, spreadsheet export | H5, H6, C5, C6 | **done** |
+| **4** | Supplier quality + insights (incl. cost over time) | "Who leaves out fields" | Quality + insight checks | **done** |
+| **5** | Synthetic energy bill through the same pipeline | "Add a type, not a pipeline" | Energy fixture | **done** |
 
 ### Definition of done (every slice)
 
@@ -173,8 +173,8 @@ This proves the riskiest path: vision extraction and persistence. Everything els
 
 | # | Date | Company | From | To | Pallets | Hauling kg | Ex VAT | Inc VAT | Per pallet |
 |---|---|---|---|---|---|---|---|---|---|
-| 1 | 2026-10-27 | Supplier A | Stockholm | Örebro | 1 | null | 1200.00 | 1500.00 | 1200.00 |
-| 2 | 2026-10-27 | Supplier A | Stockholm | Västerås | 1 | null | 800.00 | 1000.00 | 800.00 |
+| 1 | 2026-10-27 | Supplier A | null (`CITY_MISSING`) | Örebro | 1 | null | 1200.00 | 1500.00 | 1200.00 |
+| 2 | 2026-10-27 | Supplier A | null (`CITY_MISSING`) | Västerås | 1 | null | 800.00 | 1000.00 | 800.00 |
 
 **Flags that must appear**
 
@@ -235,12 +235,12 @@ All three sample invoices produce the same canonical shape: **10 shipments, 25 p
 
 **Invoice 2 (`100248696`, page 2/3)**
 
-| # | Date | From | To | Pallets | Gross kg | Chargeable kg | Ex VAT |
-|---|---|---|---|---|---|---|---|
-| 1 | 2026-03-06 | Malmö | Kalmar | 2 | 650 | 740 | 1912.32 |
-| 2 | 2026-10-12 | Malmö | Trollhättan | 2 | 750 | 1110 | 3662.83 |
-| 3 | 2026-10-19 | Västervik | Trollhättan | 3 | 450 | 1110 | 3182.14 |
-| 4 | 2026-10-19 | Västervik | Linköping | 2 | 300 | 740 | **null** |
+| # | Date | Company | From | To | Pallets | Gross kg | Chargeable kg | Ex VAT |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 2026-03-06 | null | Malmö | Kalmar | 2 | 650 | 740 | 1912.32 |
+| 2 | 2026-10-12 | null | Malmö | Trollhättan | 2 | 750 | 1110 | 3662.83 |
+| 3 | 2026-10-19 | Supplier C | Västervik | Trollhättan | 3 | 450 | 1110 | 3182.14 |
+| 4 | 2026-10-19 | Supplier C | Västervik | Linköping | 2 | 300 | 740 | **null** |
 
 Flags: `SHIPMENT_TOTAL_MISSING`, `DATE_CLUSTER_OUTLIER`, `INVOICE_DATE_MISSING`, `INVOICE_TOTAL_MISSING`, `ISSUER_NOT_FOUND`, `HAULIER_MISSING`, `VAT_RATE_ASSUMED`.
 
@@ -431,7 +431,7 @@ The dashboard adds a per-supplier quality view and two deterministic plain-langu
 
 ### Demo moment
 
-“Supplier A never prints weight; Supplier C has the missing total; four shipments have ambiguous VAT.” Then show the insight text.
+“Supplier A never prints weight; Invoice 100248696 has the missing total; four shipments have ambiguous VAT.” Then show the insight text (plus weekly cost-over-time trend).
 
 ### Exit
 
@@ -535,9 +535,9 @@ Header: customer code `15042`, date `261028` = 2026-10-28, customer Stockholms S
 
 | # | Order | Delivery date | From | To | Line | Qty | Unit | Price |
 |---|---|---|---|---|---|---|---|---|
-| 1 | 2065247 | 2026-10-27 | Stockholm | Örebro | Frakt 1 Pall Örebro | 1 | St | 1200.00 |
+| 1 | 2065247 | 2026-10-27 | null | Örebro | Frakt 1 Pall Örebro | 1 | St | 1200.00 |
 | 1b | 2065247 | | | | Engångspall | 2 | St | 0.00 |
-| 2 | 2065254 | 2026-10-27 | Stockholm | Västerås/Eskilstuna | Frakt 1 Pall Västerås/Eskilstuna | 1 | **Kg** | 800.00 |
+| 2 | 2065254 | 2026-10-27 | null | Västerås/Eskilstuna | Frakt 1 Pall Västerås/Eskilstuna | 1 | **Kg** | 800.00 |
 | 2b | 2065254 | | | | Engångspall | 1 | St | 0.00 |
 
 Trust issues: no weight, unit `Kg` on a pallet line, no invoice total, no VAT, no explicit hauler, no printed issuer, `Engångspall` must not count as a pallet.
@@ -564,7 +564,7 @@ Header: `Faktura 230406`. Columns: `Sändningsnummer | Transportdatum | Antal ko
 | 1 | 6763503817 | 2026-10-21 | 2 | Västerås (Supplier A) | Trollhättan | 425 | 1600 | Hauler A | 1911.15 | 25% | 1911.15 |
 | 2 | 0010042091 | 2026-10-22 | 2 | Västerås (Matmissionen) | Västerås | 820 | 1560 | Hauler B | 1184.39 | 25% | 1184.39 |
 | 3 | 0010043768 | 2026-10-22 | 4 | Linköping (Matmissionen) | Linköping | 1400 | 3120 | Hauler C | 2937.77 | 25% | 2937.77 |
-| 4 | 0010046068 | 2026-10-22 | 6 | Örebro (Matmissionen) | Örebro | 820 | 4680 | Hauler C | 8703.00 | 25% | 8703.00 |
+| 4 | 0010040608 | 2026-10-22 | 6 | Örebro (Matmissionen) | Örebro | 820 | 4680 | Hauler C | 8703.00 | 25% | 8703.00 |
 
 Trust issues: `Pris == TOTAL` with VAT 25%; no invoice date/total; issuer is a green truck logo, not printed text; row 1 origin is encoded in a cut-off reference; gross vs chargeable confirms the KPI uses chargeable weight.
 
@@ -878,7 +878,10 @@ Target ~6 minutes.
 | # | Decision | Resolution |
 |---|---|---|
 | R1 | MCP access | Live; `N8N_TOKEN` in `.env.local`; see §13. |
-| R2 | Image model | DeepSeek V4.1 Flash via Academic Cloud, 2× upscale + left crop. Anthropic `claude-sonnet-5` for PDFs. Gemini fallback is `gemini-4-hydrogen`. |
+| R2 | Image model | DeepSeek V4.1 Flash (`deepseek-v4.1-flash-1017`) via `Academic Cloud` (`akKPcz37ngmBYo44`, 2× upscale + 62% left crop) for images; Anthropic `claude-sonnet-5` via Gateway credits for PDFs (`document: analyze`). |
+| R16 | Invoice 1 `fromCity` | `null` + `CITY_MISSING` (not guessed from `Kund: Stockholms Stadsmission`, per Principle 7). |
+| R17 | Invoice 3 row 4 ID | Corrected ground truth typo `0010046068` → `0010040608` matching `Invoice example 3.png`. |
+| R18 | Data Table dates | Store `YYYY-MM-DDT12:00:00.000Z` on `date` columns and format in `Europe/Stockholm` (`sv-SE`) in dashboard to prevent UTC-1 midnight day shifts. |
 | R3 | Extraction contract | Printed values only; missing = `null` + flag; deterministic Code node decides trust. |
 | R4 | Hauling weight | Chargeable weight (`Fraktgr. kg`, `Fraktdragande vikt`), verified by price/kg sanity on invoice 3. |
 | R5 | Pallets | Sum of `PALL` + `HÖGPALL`; exclude `Engångspall`. |
