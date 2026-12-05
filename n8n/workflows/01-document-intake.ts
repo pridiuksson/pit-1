@@ -1179,7 +1179,6 @@ try { rawObj = JSON.parse(doc.rawExtraction_object || '{}'); } catch (e) { rawOb
 rawObj._pipeline = Object.assign({}, rawObj._pipeline || {}, {
   duplicateMatch: { matchedId: check.matchedId || null, matchedDocumentId: check.matchedDocumentId || null, outcome: 'blocked_duplicate' },
 });
-delete rawObj._pipeline.previewDataUrl;
 return [{ json: {
   ...doc,
   documentId: doc.documentId + '-dup-' + Date.now(),
